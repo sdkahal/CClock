@@ -1,0 +1,6 @@
+/target
+dist/
+*.zip
+
+# 项目文档只在本地留档，不提交、不推送
+CClock-项目文档.md
