@@ -88,20 +88,20 @@ fn apply_visuals(ctx: &egui::Context, pal: Palette) {
 /// 分组小标题：字小、字淡、留白大。首屏顶部不再多一段空白。
 fn section(ui: &mut egui::Ui, title: &str, pal: Palette, short: f32) {
     if ui.next_widget_position().y > ui.max_rect().top() + short * 0.014 {
-        ui.add_space(short * 0.020);
+        ui.add_space(short * 0.022);
     }
     ui.label(
         egui::RichText::new(title)
-            .size(short * 0.017)
-            .color(pal.secondary.gamma_multiply(0.62)),
+            .size(short * 0.022)
+            .color(pal.primary.gamma_multiply(0.80)),
     );
-    ui.add_space(short * 0.006);
+    ui.add_space(short * 0.008);
 }
 
 fn note(ui: &mut egui::Ui, text: &str, pal: Palette, short: f32) {
     ui.label(
         egui::RichText::new(text)
-            .size(short * 0.017)
+            .size(short * 0.018)
             .color(pal.secondary.gamma_multiply(0.70)),
     );
 }
@@ -109,7 +109,7 @@ fn note(ui: &mut egui::Ui, text: &str, pal: Palette, short: f32) {
 /// 自绘胶囊开关：替代 egui 原生小方框。
 /// 圆球颜色跟着主题走——写死白色的话，浅色主题下压在浅色轨道上会看不见。
 fn toggle_row(ui: &mut egui::Ui, label: &str, value: &mut bool, pal: Palette, short: f32) {
-    let row_h = short * 0.042;
+    let row_h = short * 0.055;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let p = ui.painter().clone();
     if resp.hovered() {
@@ -156,7 +156,7 @@ fn choice_cards(
     let n = per_row.max(1);
     let gap = short * 0.012;
     let card_w = (ui.available_width() - gap * (n as f32 - 1.0)) / n as f32;
-    let card_h = short * 0.052;
+    let card_h = short * 0.055;
     let mut picked = None;
     for chunk in options.chunks(n) {
         ui.horizontal(|ui| {
@@ -200,7 +200,7 @@ fn choice_cards(
 fn theme_cards(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) {
     let gap = short * 0.014;
     let card_w = (ui.available_width() - gap) * 0.5;
-    let card_h = short * 0.062;
+    let card_h = short * 0.055;
     for chunk in ThemeKind::ALL.chunks(2) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -229,7 +229,7 @@ fn theme_cards(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) {
                     pos2(rect.left() + card_h * 0.64, rect.center().y),
                     Align2::LEFT_CENTER,
                     k.label(),
-                    theme::cjk_font(short * 0.018),
+                    theme::cjk_font(short * 0.019),
                     kp.primary,
                 );
                 if resp.clicked() {
@@ -316,7 +316,7 @@ fn slider_row<T: egui::emath::Numeric>(
     ui.add_space(short * 0.004);
     ui.label(
         egui::RichText::new(label)
-            .size(short * 0.018)
+            .size(short * 0.020)
             .color(pal.primary),
     );
     ui.spacing_mut().slider_width = (ui.available_width() - short * 0.080).max(70.0);
@@ -383,7 +383,15 @@ pub fn settings_panel(
             }
 
             let p = ui.painter().clone();
-            let head_h = short * 0.105;
+            // 面板统一内边距：头部、导航、内容、分隔线、左下提示全部从这条线起算。
+            let pad = short * 0.030;
+            let head_h = short * 0.115;
+            let nav_w = (short * 0.11).clamp(80.0, 120.0);
+            let nav_text = short * 0.020;
+            let content_top = short * 0.020;
+            let content_bottom = short * 0.025;
+            let content_right = short * 0.050;
+            let gap_nav = short * 0.016;
 
             // 全屏暗底
             p.rect_filled(
@@ -392,7 +400,7 @@ pub fn settings_panel(
                 Color32::from_black_alpha((0.42 * anim * 255.0) as u8),
             );
 
-            // 面板底：完全不透明，时钟不会透上来
+            // 面板底：完全不透明，时钟不会透上来（顶部高光已按要求去掉）
             p.rect_filled(
                 panel,
                 CornerRadius {
@@ -403,43 +411,34 @@ pub fn settings_panel(
                 },
                 pal.bg,
             );
-            // 顶部一道极淡高光（纯装饰）。左侧竖线已按要求去掉。
-            p.rect_filled(
-                Rect::from_min_size(panel.min, vec2(panel.width(), 1.5)),
-                CornerRadius::ZERO,
-                Color32::from_white_alpha(16),
-            );
 
             // 先吃掉整屏点击：暗底不接收点击的话，点击会穿透到下面的番茄钟条
             let _ = ui.interact(screen, ui.id().with("scrim_swallow"), Sense::click());
 
-            // 头部：小字大字距的英文点缀 + 中文小标题 + 自绘关闭叉
+            // 头部：英文点缀 + 中文小标题 + 自绘关闭叉，左右留白对称
             p.text(
-                pos2(panel.left() + short * 0.030, panel.top() + head_h * 0.34),
+                pos2(panel.left() + pad, panel.top() + head_h * 0.34),
                 Align2::LEFT_CENTER,
                 "S E T T I N G S",
-                theme::cjk_font(short * 0.013),
+                theme::cjk_font(short * 0.015),
                 pal.secondary.gamma_multiply(0.55),
             );
             p.text(
-                pos2(panel.left() + short * 0.030, panel.top() + head_h * 0.64),
+                pos2(panel.left() + pad, panel.top() + head_h * 0.66),
                 Align2::LEFT_CENTER,
                 "设置",
-                theme::cjk_font(short * 0.024),
+                theme::cjk_font(short * 0.025),
                 pal.primary,
             );
 
+            let close_r = short * 0.021;
             let close_rect = Rect::from_center_size(
-                pos2(panel.right() - short * 0.034, panel.top() + head_h * 0.5),
-                vec2(short * 0.044, short * 0.044),
+                pos2(panel.right() - pad - close_r, panel.top() + head_h * 0.5),
+                vec2(close_r * 2.0, close_r * 2.0),
             );
             let close = ui.interact(close_rect, ui.id().with("close"), Sense::click());
             if close.hovered() {
-                p.circle_filled(
-                    close_rect.center(),
-                    short * 0.022,
-                    with_alpha(pal.primary, 0.10),
-                );
+                p.circle_filled(close_rect.center(), close_r, with_alpha(pal.primary, 0.10));
             }
             let cc = if close.hovered() {
                 pal.primary
@@ -462,97 +461,97 @@ pub fn settings_panel(
                 *open = false;
             }
 
+            // 内容区左右边界：导航列 + 一段间距，右侧给滚动条留出余量
+            let content_left = panel.left() + pad + nav_w + gap_nav;
+            let content_right_x = panel.right() - content_right;
+
+            // 分隔线只画在内容区范围内，两端都和内容区对齐
             p.rect_filled(
                 Rect::from_min_size(
-                    pos2(panel.left() + short * 0.022, panel.top() + head_h),
-                    vec2(panel.width() - short * 0.044, 1.0),
+                    pos2(content_left, panel.top() + head_h),
+                    vec2((content_right_x - content_left).max(1.0), 1.0),
                 ),
                 CornerRadius::ZERO,
                 pal.outline,
             );
 
-            let body = Rect::from_min_max(pos2(panel.left(), panel.top() + head_h), panel.max);
-            let nav_w = (w * 0.25).clamp(84.0, 132.0);
+            // 导航列与内容区共用同一上边距，顶边对齐；底部也留出同样的边距
+            let top_y = panel.top() + head_h + content_top;
+            let bottom_y = panel.bottom() - content_bottom;
+            let nav_rect = Rect::from_min_max(
+                pos2(panel.left() + pad, top_y),
+                pos2(panel.left() + pad + nav_w, bottom_y),
+            );
+            let content_rect = Rect::from_min_max(pos2(content_left, top_y), pos2(content_right_x, bottom_y));
 
-            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-                ui.horizontal_top(|ui| {
-                    // 左侧竖排导航
-                    ui.allocate_ui_with_layout(
-                        vec2(nav_w, body.height()),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.add_space(short * 0.016);
-                            ui.spacing_mut().item_spacing.y = short * 0.006;
-                            let row_h = short * 0.056;
-                            for (i, name) in NAV.iter().enumerate() {
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    vec2(nav_w - short * 0.018, row_h),
-                                    Sense::click(),
-                                );
-                                let sel = *page == i;
-                                let np = ui.painter().clone();
-                                let inner = rect.shrink2(vec2(0.0, row_h * 0.10));
-                                if sel {
-                                    np.rect_filled(inner, 8.0, with_alpha(pal.accent, 0.16));
-                                    np.rect_filled(
-                                        Rect::from_min_size(
-                                            pos2(inner.left(), inner.top() + row_h * 0.16),
-                                            vec2(3.0, row_h * 0.56),
-                                        ),
-                                        1.5,
-                                        pal.accent,
-                                    );
-                                } else if resp.hovered() {
-                                    np.rect_filled(inner, 8.0, with_alpha(pal.primary, 0.06));
-                                }
-                                np.text(
-                                    pos2(inner.left() + short * 0.020, inner.center().y),
-                                    Align2::LEFT_CENTER,
-                                    name,
-                                    font_nav.clone(),
-                                    if sel { pal.primary } else { pal.secondary },
-                                );
-                                if resp.clicked() {
-                                    *page = i;
-                                }
-                            }
-
-                            ui.with_layout(
-                                egui::Layout::bottom_up(egui::Align::Min),
-                                |ui| {
-                                    ui.add_space(short * 0.014);
-                                    ui.label(
-                                        egui::RichText::new("F1 开关 · Esc 关闭")
-                                            .size(short * 0.015)
-                                            .color(pal.secondary.gamma_multiply(0.45)),
-                                    );
-                                },
-                            );
-                        },
+            ui.scope_builder(egui::UiBuilder::new().max_rect(nav_rect), |ui| {
+                ui.spacing_mut().item_spacing.y = short * 0.006;
+                let row_h = short * 0.055;
+                for (i, name) in NAV.iter().enumerate() {
+                    let (rect, resp) = ui.allocate_exact_size(
+                        vec2(nav_w, row_h),
+                        Sense::click(),
                     );
-
-                    // 右侧内容区（可滚动，小屏上不会被截断）
-                    ui.allocate_ui_with_layout(
-                        vec2(w - nav_w - short * 0.048, body.height()),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.y = short * 0.010;
-                            egui::ScrollArea::vertical()
-                                .id_salt("cclock_settings_scroll")
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    match *page {
-                                        0 => page_clock(ui, cfg, monitors, pal, short),
-                                        1 => page_pomodoro(ui, cfg, pal, short),
-                                        2 => page_theme(ui, cfg, pal, short),
-                                        3 => page_hotkey(ui, cfg, capturing, pal, short),
-                                        _ => page_system(ui, cfg, pal, short),
-                                    }
-                                    ui.add_space(short * 0.024);
-                                });
-                        },
+                    let sel = *page == i;
+                    let np = ui.painter().clone();
+                    let inner = rect.shrink2(vec2(short * 0.004, row_h * 0.09));
+                    if sel {
+                        np.rect_filled(inner, 8.0, with_alpha(pal.accent, 0.16));
+                        np.rect_filled(
+                            Rect::from_min_size(
+                                pos2(inner.left(), inner.top() + row_h * 0.16),
+                                vec2(3.0, row_h * 0.56),
+                            ),
+                            1.5,
+                            pal.accent,
+                        );
+                    } else if resp.hovered() {
+                        np.rect_filled(inner, 8.0, with_alpha(pal.primary, 0.06));
+                    }
+                    np.text(
+                        pos2(rect.left() + nav_text, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        name,
+                        font_nav.clone(),
+                        if sel { pal.primary } else { pal.secondary },
                     );
-                });
+                    if resp.clicked() {
+                        *page = i;
+                    }
+                }
+
+                // 左下提示拆两排，左边缘与上面五项文字对齐
+                let hint_font = theme::cjk_font(short * 0.016);
+                let hint_color = pal.secondary.gamma_multiply(0.45);
+                let rest = nav_rect.bottom() - ui.next_widget_position().y;
+                if rest > short * 0.075 {
+                    ui.add_space(rest - short * 0.075);
+                    ui.horizontal(|ui| {
+                        ui.add_space(nav_text);
+                        ui.label(egui::RichText::new("F1 开关面板").font(hint_font.clone()).color(hint_color));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add_space(nav_text);
+                        ui.label(egui::RichText::new("Esc 关闭").font(hint_font).color(hint_color));
+                    });
+                }
+            });
+
+            ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                ui.spacing_mut().item_spacing.y = short * 0.010;
+                egui::ScrollArea::vertical()
+                    .id_salt("cclock_settings_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        match *page {
+                            0 => page_clock(ui, cfg, monitors, pal, short),
+                            1 => page_pomodoro(ui, cfg, pal, short),
+                            2 => page_theme(ui, cfg, pal, short),
+                            3 => page_hotkey(ui, cfg, capturing, pal, short),
+                            _ => page_system(ui, cfg, pal, short),
+                        }
+                        ui.add_space(short * 0.012);
+                    });
             });
         });
 }
