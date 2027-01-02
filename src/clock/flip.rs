@@ -70,45 +70,37 @@ pub fn draw(c: &Ctx) {
     let short = c.short;
     let scale = theme::scale(short);
 
-    let card_w = short * 0.175;
+    // 六张卡尺寸全部一样；横缝大约是原来的两倍多
+    let card_w = short * 0.153;
     let card_h = short * 0.400;
-    let sec_w = short * 0.115;
-    let sec_h = short * 0.280;
-    let pair_gap = short * 0.022;
-    let group_gap = short * 0.055;
+    let pair_gap = short * 0.045;
+    let group_gap = short * 0.100;
     let radius = (c.cfg.corner_radius * scale).max(0.0);
+    let font_size = card_h * 0.60;
 
-    let group_w = card_w * 2.0 + pair_gap;
-    let sec_group_w = sec_w * 2.0 + pair_gap * 0.75;
-    let total = group_w * 2.0 + group_gap * 2.0 + sec_group_w;
-
+    let total = card_w * 6.0 + pair_gap * 3.0 + group_gap * 4.0;
     let cy = c.rect.center().y - short * 0.045;
-    let mut x = c.rect.center().x - total * 0.5;
 
-    // 时
     let mut rects: [Rect; 6] = [Rect::NOTHING; 6];
-    let hour_left = x;
-    rects[0] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
-    x += card_w + pair_gap;
-    rects[1] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
-    x += card_w + group_gap;
-
-    // 分
-    rects[2] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
-    x += card_w + pair_gap;
-    rects[3] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
-    x += card_w + group_gap;
-
-    // 秒
-    rects[4] = Rect::from_min_size(pos2(x, cy - sec_h * 0.5), vec2(sec_w, sec_h));
-    x += sec_w + pair_gap * 0.75;
-    rects[5] = Rect::from_min_size(pos2(x, cy - sec_h * 0.5), vec2(sec_w, sec_h));
-
+    let mut colons: [f32; 2] = [0.0; 2];
+    let mut x = c.rect.center().x - total * 0.5;
+    let mut k = 0;
     for i in 0..6 {
-        let font_size = (if i >= 4 { sec_h } else { card_h }) * 0.66;
+        rects[i] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
+        x += card_w;
+        if i == 1 || i == 3 {
+            colons[k] = x + group_gap * 0.5;
+            k += 1;
+            x += group_gap;
+        } else if i != 5 {
+            x += pair_gap;
+        }
+    }
+
+    for (i, rect) in rects.iter().enumerate() {
         draw_card(
             c,
-            rects[i],
+            *rect,
             c.flip.digits[i],
             c.flip.prev[i],
             c.flip.t[i],
@@ -120,12 +112,10 @@ pub fn draw(c: &Ctx) {
 
     // 两个冒号
     let dot = short * 0.011;
-    let after_hour = hour_left + group_w + group_gap * 0.5;
-    p.circle_filled(pos2(after_hour, cy - card_h * 0.14), dot, pal.accent);
-    p.circle_filled(pos2(after_hour, cy + card_h * 0.14), dot, pal.accent);
-    let after_min = after_hour + group_gap * 0.5 + group_w + group_gap * 0.5;
-    p.circle_filled(pos2(after_min, cy - card_h * 0.12), dot * 0.85, pal.accent);
-    p.circle_filled(pos2(after_min, cy + card_h * 0.12), dot * 0.85, pal.accent);
+    for cx in colons {
+        p.circle_filled(pos2(cx, cy - card_h * 0.14), dot, pal.accent);
+        p.circle_filled(pos2(cx, cy + card_h * 0.14), dot, pal.accent);
+    }
 
     let below = cy + card_h * 0.5 + short * 0.075;
     if c.cfg.show_date {
@@ -197,7 +187,7 @@ fn draw_card(
 
     let hinge = rect.center().y;
     // 上下两半分开画，中间留一道缝
-    let seam = (short * 0.007).max(2.0) * 0.5;
+    let seam = 0.5;
     let top_r = Rect::from_min_max(rect.min, pos2(rect.right(), hinge - seam));
     let bot_r = Rect::from_min_max(pos2(rect.left(), hinge + seam), rect.max);
 
