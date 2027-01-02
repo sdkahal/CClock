@@ -341,10 +341,7 @@ fn draw_flap(
         .map(|q| proj_point(q.x, q.y, pivot, cx, persp, cos_a, sin_a))
         .collect();
 
-    let mut bbox = Rect::NOTHING;
-    for q in &poly {
-        bbox = bbox.union(*q);
-    }
+    let bbox = Rect::from_points(&poly);
     let clip = bbox.intersect(card);
     if clip.width() <= 0.5 || clip.height() <= 0.5 {
         return;

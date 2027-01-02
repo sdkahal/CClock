@@ -72,7 +72,7 @@ pub fn show(
                 if i < filled {
                     p.circle_filled(pos2(dx, cy), dot_r, c);
                 } else {
-                    p.circle_stroke(pos2(dx, cy), dot_r, Stroke::new(1.2, c));
+                    p.circle_stroke(pos2(dx, cy), dot_r, Stroke::new(1.2_f32, c));
                 }
                 dx += dot_step;
             }
