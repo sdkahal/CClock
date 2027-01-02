@@ -1,6 +1,5 @@
 use super::{date_text, Ctx};
 use crate::theme::{self, rel, Palette};
-use chrono::Timelike;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Rect,
 };
@@ -70,44 +69,45 @@ pub fn draw(c: &Ctx) {
     let short = c.short;
     let scale = theme::scale(short);
 
-    // 六张卡尺寸全部一样；横缝大约是原来的两倍多
-    let card_w = short * 0.153;
+    // 三张卡：时、分、秒。每张卡里放两位数字，这两位之间不留缝。
     let card_h = short * 0.400;
-    let pair_gap = short * 0.045;
+    let cell_w = short * 0.155;
+    let card_w = cell_w * 2.0;
     let group_gap = short * 0.100;
     let radius = (c.cfg.corner_radius * scale).max(0.0);
     let font_size = card_h * 0.60;
 
-    let total = card_w * 6.0 + pair_gap * 3.0 + group_gap * 4.0;
+    let total = card_w * 3.0 + group_gap * 2.0;
     let cy = c.rect.center().y - short * 0.045;
 
-    let mut rects: [Rect; 6] = [Rect::NOTHING; 6];
     let mut colons: [f32; 2] = [0.0; 2];
     let mut x = c.rect.center().x - total * 0.5;
-    let mut k = 0;
-    for i in 0..6 {
-        rects[i] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
-        x += card_w;
-        if i == 1 || i == 3 {
-            colons[k] = x + group_gap * 0.5;
-            k += 1;
-            x += group_gap;
-        } else if i != 5 {
-            x += pair_gap;
-        }
-    }
 
-    for (i, rect) in rects.iter().enumerate() {
-        draw_card(
-            c,
-            *rect,
-            c.flip.digits[i],
-            c.flip.prev[i],
-            c.flip.t[i],
-            radius,
-            font_size,
-            &pal,
-        );
+    for g in 0..3usize {
+        let card = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
+        let cells = [
+            Rect::from_min_size(card.min, vec2(cell_w, card_h)),
+            Rect::from_min_size(pos2(card.left() + cell_w, card.top()), vec2(cell_w, card_h)),
+        ];
+        let digits = [
+            (
+                c.flip.digits[g * 2],
+                c.flip.prev[g * 2],
+                c.flip.t[g * 2],
+            ),
+            (
+                c.flip.digits[g * 2 + 1],
+                c.flip.prev[g * 2 + 1],
+                c.flip.t[g * 2 + 1],
+            ),
+        ];
+        draw_card(c, card, cells, digits, radius, font_size, &pal);
+
+        x += card_w;
+        if g < 2 {
+            colons[g] = x + group_gap * 0.5;
+            x += group_gap;
+        }
     }
 
     // 两个冒号
@@ -165,18 +165,51 @@ fn paint_text(
     }
 }
 
+/// 一张卡：上半板 + 下半板，中间一道中缝；里面两位数字各自独立翻。
 fn draw_card(
     c: &Ctx,
-    rect: Rect,
-    cur: u8,
-    prev: u8,
-    raw_t: f32,
+    card: Rect,
+    cells: [Rect; 2],
+    digits: [(u8, u8, f32); 2],
     radius: f32,
     font_size: f32,
     pal: &Palette,
 ) {
     let p = c.painter;
     let short = c.short;
+
+    let hinge = card.center().y;
+    // 上下两块板之间的中缝（约 8 像素，按短边比例缩放）
+    let seam = short * 0.005;
+    let top_r = Rect::from_min_max(card.min, pos2(card.right(), hinge - seam));
+    let bot_r = Rect::from_min_max(pos2(card.left(), hinge + seam), card.max);
+
+    draw_shadow(p, card, radius, c.cfg.shadow, short);
+    p.rect_filled(top_r, radius, pal.outline);
+    p.rect_filled(bot_r, radius, pal.outline);
+
+    for (cell, digit) in cells.iter().zip(digits.iter()) {
+        draw_digit(
+            c, card, *cell, digit.0, digit.1, digit.2, hinge, seam, font_size, pal,
+        );
+    }
+}
+
+/// 单个数字：只在这位数字自己的格子里翻动。
+#[allow(clippy::too_many_arguments)]
+fn draw_digit(
+    c: &Ctx,
+    card: Rect,
+    cell: Rect,
+    cur: u8,
+    prev: u8,
+    raw_t: f32,
+    hinge: f32,
+    seam: f32,
+    font_size: f32,
+    pal: &Palette,
+) {
+    let p = c.painter;
 
     // 缓出：开头快、结尾慢
     let t = if raw_t < 1.0 {
@@ -185,67 +218,86 @@ fn draw_card(
         1.0
     };
 
-    let hinge = rect.center().y;
-    // 上下两半分开画，中间留一道缝
-    let seam = 0.5;
-    let top_r = Rect::from_min_max(rect.min, pos2(rect.right(), hinge - seam));
-    let bot_r = Rect::from_min_max(pos2(rect.left(), hinge + seam), rect.max);
-
-    draw_shadow(p, rect, radius, c.cfg.shadow, short);
-    p.rect_filled(top_r, radius, pal.outline);
-    p.rect_filled(bot_r, radius, pal.outline);
-
     let font = FontId::new(font_size, FontFamily::Proportional);
-    let cur_s = cur.to_string();
-    let prev_s = prev.to_string();
-    let g_cur = p.layout_no_wrap(cur_s, font.clone(), pal.primary);
-    let g_prev = p.layout_no_wrap(prev_s, font.clone(), pal.primary);
+    let g_cur = p.layout_no_wrap(cur.to_string(), font.clone(), pal.primary);
+    let g_prev = p.layout_no_wrap(prev.to_string(), font, pal.primary);
     let pos_cur = pos2(
-        rect.center().x - g_cur.size().x * 0.5,
-        rect.center().y - g_cur.size().y * 0.5,
+        cell.center().x - g_cur.size().x * 0.5,
+        card.center().y - g_cur.size().y * 0.5,
     );
     let pos_prev = pos2(
-        rect.center().x - g_prev.size().x * 0.5,
-        rect.center().y - g_prev.size().y * 0.5,
+        cell.center().x - g_prev.size().x * 0.5,
+        card.center().y - g_prev.size().y * 0.5,
+    );
+
+    let clip_top = Rect::from_min_max(
+        pos2(cell.left(), card.top()),
+        pos2(cell.right(), hinge - seam),
+    );
+    let clip_bot = Rect::from_min_max(
+        pos2(cell.left(), hinge + seam),
+        pos2(cell.right(), card.bottom()),
     );
 
     let animating = raw_t < 1.0;
 
-    // 上半：新数字
+    // 上半板：新数字
     paint_text(
-        c.ctx, p, g_cur.clone(), pos_cur, pal.primary, top_r, hinge, 1.0,
+        c.ctx,
+        p,
+        g_cur.clone(),
+        pos_cur,
+        pal.primary,
+        clip_top,
+        hinge - seam,
+        1.0,
     );
 
-    // 下半：前半段旧数字，后半段新数字
+    // 下半板：前半段还是旧数字，后半段换新
     if animating && raw_t < 0.5 {
         paint_text(
-            c.ctx, p, g_prev.clone(), pos_prev, pal.primary, bot_r, hinge, 1.0,
+            c.ctx,
+            p,
+            g_prev.clone(),
+            pos_prev,
+            pal.primary,
+            clip_bot,
+            hinge + seam,
+            1.0,
         );
     } else {
         paint_text(
-            c.ctx, p, g_cur.clone(), pos_cur, pal.primary, bot_r, hinge, 1.0,
+            c.ctx,
+            p,
+            g_cur.clone(),
+            pos_cur,
+            pal.primary,
+            clip_bot,
+            hinge + seam,
+            1.0,
         );
     }
 
-    // 翻动中的卡
     if animating {
-        let (s, clip, galley, gpos, flap) = if t < 0.5 {
+        let (s, clip, galley, gpos, pivot, flap) = if t < 0.5 {
             let s = 1.0 - t / 0.5;
+            let pivot = hinge - seam;
             let flap = Rect::from_min_max(
-                pos2(rect.left(), hinge - seam - (hinge - seam - top_r.top()) * s),
-                pos2(rect.right(), hinge - seam),
+                pos2(cell.left(), pivot - (pivot - card.top()) * s),
+                pos2(cell.right(), pivot),
             );
-            (s, top_r, g_prev.clone(), pos_prev, flap)
+            (s, clip_top, g_prev, pos_prev, pivot, flap)
         } else {
             let s = (t - 0.5) / 0.5;
+            let pivot = hinge + seam;
             let flap = Rect::from_min_max(
-                pos2(rect.left(), hinge + seam),
-                pos2(rect.right(), hinge + seam + (bot_r.bottom() - hinge - seam) * s),
+                pos2(cell.left(), pivot),
+                pos2(cell.right(), pivot + (card.bottom() - pivot) * s),
             );
-            (s, bot_r, g_cur.clone(), pos_cur, flap)
+            (s, clip_bot, g_cur, pos_cur, pivot, flap)
         };
 
-        paint_text(c.ctx, p, galley, gpos, pal.primary, clip, hinge, s);
+        paint_text(c.ctx, p, galley, gpos, pal.primary, clip, pivot, s);
         let a = (25.0 + 95.0 * (1.0 - s)) as u8;
         p.rect_filled(flap, 0.0, Color32::from_black_alpha(a));
     }
