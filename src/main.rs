@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
+mod bottombar;
 mod clock;
 mod config;
 mod platform;
+mod pomodoro;
 mod theme;
 mod ui;
 
@@ -11,21 +14,27 @@ use std::time::Duration;
 
 use chrono::{Local, Timelike};
 use eframe::egui;
+use pomodoro::{Phase, State};
 
 struct App {
     cfg: config::Config,
     cfg_path: PathBuf,
     flip: clock::flip::FlipState,
+    pomo: pomodoro::Pomodoro,
     open_settings: bool,
+    settings_page: usize,
 }
 
 impl App {
     fn new(cfg: config::Config, cfg_path: PathBuf) -> Self {
+        let pomo = pomodoro::Pomodoro::new(&cfg.pomodoro);
         Self {
             cfg,
             cfg_path,
             flip: clock::flip::FlipState::new(),
+            pomo,
             open_settings: false,
+            settings_page: 0,
         }
     }
 
@@ -36,26 +45,54 @@ impl App {
             _ => "digital".to_owned(),
         };
     }
+
+    /// 开始 / 暂停 / 继续 / 收下提醒
+    fn start_pause(&mut self) {
+        let cfg = &self.cfg.pomodoro;
+        match self.pomo.state {
+            State::Idle => self.pomo.start(cfg),
+            State::Running => self.pomo.pause(),
+            State::Paused => self.pomo.resume(),
+            State::Alerting => {
+                self.pomo.accept_next(cfg);
+                self.pomo.start(cfg);
+            }
+        }
+    }
+
+    /// 提醒态：接受下一段并直接开始
+    fn accept_next(&mut self) {
+        self.pomo.accept_next(&self.cfg.pomodoro);
+        let cfg = &self.cfg.pomodoro;
+        self.pomo.start(cfg);
+    }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let before = self.cfg.clone();
+        let before_pomo = self.cfg.pomodoro.clone();
 
-        // 快捷键：F1 开关设置面板，F2 循环切表盘
+        // 快捷键：F1 设置，F2 切表盘，F3 开始/暂停
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             self.open_settings = !self.open_settings;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F2)) {
             self.cycle_dial();
         }
-        if !self.open_settings && ctx.input(|i| i.pointer.secondary_clicked()) {
-            self.open_settings = true;
+        if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
+            self.start_pause();
+        }
+
+        // 计时：一段走完就响铃并进入提醒态
+        if let Some(_ended) = self.pomo.tick() {
+            audio::play(&self.cfg.sound);
         }
 
         let now = Local::now();
         let pal = theme::resolve(&self.cfg);
         let rect = ctx.screen_rect();
+        let short = rect.width().min(rect.height());
         let painter = ctx.layer_painter(egui::LayerId::background());
         painter.rect_filled(rect, egui::CornerRadius::ZERO, pal.bg);
 
@@ -72,8 +109,6 @@ impl eframe::App for App {
         let t_now = ctx.input(|i| i.time);
         self.flip.tick(disp_hour, now.minute(), t_now);
 
-        let short = rect.width().min(rect.height());
-        let sub_ms = (now.nanosecond() / 1_000_000) as u64;
         clock::draw(&clock::Ctx {
             painter: &painter,
             rect,
@@ -84,16 +119,82 @@ impl eframe::App for App {
             flip: &self.flip,
         });
 
-        if self.open_settings {
-            ui::settings_window(ctx, &mut self.open_settings, &mut self.cfg);
+        // 底部条（提醒态时藏起来，让遮罩干净）
+        if self.pomo.state != State::Alerting {
+            if let Some(a) = bottombar::show(ctx, &self.cfg, &pal, short, &self.pomo) {
+                match a {
+                    bottombar::BarAction::StartPause => self.start_pause(),
+                    bottombar::BarAction::Reset => self.pomo.reset(&self.cfg.pomodoro),
+                }
+            }
         }
 
+        // 提醒遮罩
+        if self.pomo.state == State::Alerting {
+            let flash = self.cfg.flash_secs.max(0.0);
+            let flashing = self.pomo.flashing(flash);
+            let elapsed = self.pomo.alert_elapsed();
+            let alpha = if flashing {
+                0.35 + 0.20 * (elapsed * std::f32::consts::TAU * 2.0).sin()
+            } else {
+                0.55
+            };
+
+            let ended_focus = self.pomo.ended == Some(Phase::Focus);
+            let next = self.pomo.next_phase(&self.cfg.pomodoro);
+            let (title, sub, next_label) = if ended_focus {
+                let mins = match next {
+                    Phase::LongBreak => self.cfg.pomodoro.long_break_min,
+                    Phase::ShortBreak => self.cfg.pomodoro.short_break_min,
+                    Phase::Focus => self.cfg.pomodoro.focus_min,
+                };
+                (
+                    "专注结束".to_owned(),
+                    format!("休息 {} 分钟", mins),
+                    "开始休息".to_owned(),
+                )
+            } else {
+                (
+                    "休息结束".to_owned(),
+                    format!("开始下一个专注，{} 分钟", self.cfg.pomodoro.focus_min),
+                    "开始专注".to_owned(),
+                )
+            };
+
+            if let Some(act) = bottombar::alert(
+                ctx,
+                &pal,
+                short,
+                &title,
+                &sub,
+                &next_label,
+                alpha,
+            ) {
+                match act {
+                    bottombar::AlertAction::Next => self.accept_next(),
+                    bottombar::AlertAction::Later => {
+                        self.pomo.dismiss(&self.cfg.pomodoro);
+                        audio::stop();
+                    }
+                }
+            }
+        }
+
+        if self.open_settings {
+            ui::settings_window(ctx, &mut self.open_settings, &mut self.cfg, &mut self.settings_page);
+        }
+
+        if self.cfg.pomodoro != before_pomo {
+            let p = self.cfg.pomodoro.clone();
+            self.pomo.refresh_idle(&p);
+        }
         if self.cfg != before {
             self.cfg.save(&self.cfg_path);
         }
 
-        // 翻牌动画期间连帧重绘，平时只在秒变时画一次
-        if self.flip.animating() {
+        // 重绘调度：闪烁时连帧，其余每秒一次
+        let sub_ms = (now.nanosecond() / 1_000_000) as u64;
+        if self.pomo.flashing(self.cfg.flash_secs.max(0.0)) {
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(Duration::from_millis(1000 - sub_ms + 10));
@@ -154,7 +255,6 @@ fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
     let bold = load("cclock_bold", &BOLD_CANDIDATES, &mut loaded);
     let cjk = load("cclock_cjk", &CJK_CANDIDATES, &mut loaded);
 
-    // 默认字体族：粗体（数字） > 中文字体 > egui 自带
     let mut prop = defaults.clone();
     if let Some(name) = &cjk {
         prop.insert(0, name.clone());
@@ -162,11 +262,8 @@ fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
     if let Some(name) = &bold {
         prop.insert(0, name.clone());
     }
-    fonts
-        .families
-        .insert(egui::FontFamily::Proportional, prop);
+    fonts.families.insert(egui::FontFamily::Proportional, prop);
 
-    // 中文专用族：只有一个字体，保证中英文基线一致
     let mut cjk_only = Vec::new();
     if let Some(name) = &cjk {
         cjk_only.push(name.clone());
@@ -183,6 +280,8 @@ fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
 fn main() -> eframe::Result<()> {
     let cfg_path = config::exe_dir().join("CClock.toml");
     let mut cfg = config::Config::load(&cfg_path);
+
+    audio::ensure_builtin();
 
     let monitors = platform::list_monitors();
     log(&format!("--- startup: {} monitor(s)", monitors.len()));

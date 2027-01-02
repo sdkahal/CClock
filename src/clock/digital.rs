@@ -1,7 +1,7 @@
 use super::{date_text, Ctx};
 use crate::theme::{self, rel};
 use chrono::Timelike;
-use eframe::egui::{pos2, Align2, FontFamily, FontId, Stroke};
+use eframe::egui::{pos2, Align2, FontFamily, FontId};
 
 pub fn draw(c: &Ctx) {
     let p = c.painter;
@@ -86,16 +86,4 @@ pub fn draw(c: &Ctx) {
         );
     }
 
-    // 底部控制条空壳：四个轮次圆点（只画，不接逻辑）
-    let bar_h = short * rel::BAR_H;
-    let bar_y = c.rect.bottom() - bar_h * 0.6;
-    let r = short * 0.009;
-    let step = r * 2.8;
-    let n = 4;
-    let total_d = step * (n as f32 - 1.0);
-    let mut x = c.rect.center().x - total_d * 0.5;
-    for _ in 0..n {
-        p.circle_stroke(pos2(x, bar_y), r, Stroke::new(1.2, pal.secondary));
-        x += step;
-    }
 }
