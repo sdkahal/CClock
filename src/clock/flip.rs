@@ -88,18 +88,19 @@ pub fn draw(c: &Ctx) {
     p.circle_filled(pos2(colon_x, cy - card_h * 0.14), dot, pal.accent);
     p.circle_filled(pos2(colon_x, cy + card_h * 0.14), dot, pal.accent);
 
-    let mut below = cy + card_h * 0.5 + short * 0.06;
+    // 秒：放在右侧卡片（分钟）的右下角
     if c.cfg.show_seconds {
-        let font_sec = FontId::new(short * rel::DATE * 0.9, FontFamily::Proportional);
+        let pad = short * 0.024;
+        let font_sec = FontId::new(short * 0.042, FontFamily::Proportional);
         p.text(
-            pos2(cx, below),
-            Align2::CENTER_CENTER,
+            pos2(min_rect.right() - pad, min_rect.bottom() - pad),
+            Align2::RIGHT_BOTTOM,
             format!("{:02}", c.now.second()),
             font_sec,
             pal.secondary,
         );
-        below += short * 0.065;
     }
+    let below = cy + card_h * 0.5 + short * 0.075;
     if c.cfg.show_date {
         p.text(
             pos2(cx, below),
@@ -124,6 +125,9 @@ fn draw_card(
     let short = c.short;
     let t = c.flip.t;
     let mid = rect.center().y;
+
+    // 阴影：叠几层逐渐变大、变淡的圆角矩形，模拟柔化边缘
+    draw_shadow(p, rect, radius, c.cfg.shadow, short);
 
     // 卡身
     p.rect_filled(rect, radius, pal.outline);
@@ -159,4 +163,20 @@ fn draw_card(
         ],
         Stroke::new(w, pal.bg),
     );
+}
+
+/// 卡片投影。午夜黑这类深色背景下，蓝白阴影比黑阴影明显，所以这里直接加暗。
+fn draw_shadow(p: &Painter, rect: Rect, radius: f32, strength: f32, short: f32) {
+    if strength <= 0.001 {
+        return;
+    }
+    let spread = short * 0.035 * strength;
+    let steps = 8;
+    for i in (0..steps).rev() {
+        let g = spread * (i as f32 + 1.0) / steps as f32;
+        // 每层固定很淡，重叠向内自然累积成渐变，不会形成硬黑边
+        let alpha = (18.0 * strength).min(40.0) as u8;
+        let r = rect.translate(vec2(0.0, g * 0.6)).expand(g);
+        p.rect_filled(r, radius + g, Color32::from_black_alpha(alpha));
+    }
 }
