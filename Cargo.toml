@@ -8,6 +8,12 @@ description = "Minimal clock + pomodoro timer for Windows 10/11, no webview"
 
 [dependencies]
 eframe = "0.32"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
 
 [profile.release]
 opt-level = "z"
