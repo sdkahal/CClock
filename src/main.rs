@@ -33,6 +33,10 @@ struct App {
     monitor: (i32, i32, i32, i32),
     applied_window_mode: bool,
     ticks: u32,
+    prev_state: State,
+    prev_phase: Phase,
+    hint: Option<String>,
+    hint_at: Option<f64>,
 }
 
 impl App {
@@ -44,8 +48,27 @@ impl App {
         combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
         monitor: (i32, i32, i32, i32),
     ) -> Self {
-        let pomo = pomodoro::Pomodoro::new(&cfg.pomodoro);
+        let mut pomo = pomodoro::Pomodoro::new(&cfg.pomodoro);
+        let mut hint: Option<String> = None;
+        if let Some(sp) = &cfg.saved_pomo {
+            if sp.remaining_secs > 5 {
+                let phase = Phase::from_id(&sp.phase);
+                pomo.restore(
+                    &cfg.pomodoro,
+                    phase,
+                    sp.done_focus,
+                    sp.remaining_secs,
+                );
+                hint = Some(format!(
+                    "上次【{}】被打断，还剩 {}，按 F3 继续",
+                    phase.label(),
+                    pomodoro::mmss(std::time::Duration::from_secs(sp.remaining_secs))
+                ));
+            }
+        }
         let applied_window_mode = cfg.window_mode;
+        let prev_state = pomo.state;
+        let prev_phase = pomo.phase;
         Self {
             cfg,
             cfg_path,
@@ -60,6 +83,10 @@ impl App {
             monitor,
             applied_window_mode,
             ticks: 0,
+            prev_state,
+            prev_phase,
+            hint,
+            hint_at: None,
         }
     }
 
@@ -243,6 +270,19 @@ impl eframe::App for App {
         let painter = ctx.layer_painter(egui::LayerId::background());
         painter.rect_filled(rect, egui::CornerRadius::ZERO, pal.bg);
 
+        // 防烧屏：每 5 分钟把整个钟面平移 2 像素，四个方向轮流
+        let clock_rect = if self.cfg.burn_in_shift {
+            let amp = 2.0_f32;
+            match ((now.hour() * 60 + now.minute()) / 5) % 4 {
+                0 => rect.translate(egui::vec2(0.0, -amp)),
+                1 => rect.translate(egui::vec2(amp, 0.0)),
+                2 => rect.translate(egui::vec2(0.0, amp)),
+                _ => rect.translate(egui::vec2(-amp, 0.0)),
+            }
+        } else {
+            rect
+        };
+
         let disp_hour = if self.cfg.hour24 {
             now.hour()
         } else {
@@ -259,7 +299,7 @@ impl eframe::App for App {
         clock::draw(&clock::Ctx {
             ctx,
             painter: &painter,
-            rect,
+            rect: clock_rect,
             short,
             pal,
             cfg: &self.cfg,
@@ -274,6 +314,33 @@ impl eframe::App for App {
                     bottombar::BarAction::StartPause => self.start_pause(),
                     bottombar::BarAction::Reset => self.pomo.reset(&self.cfg.pomodoro),
                 }
+            }
+        }
+
+        // 上次被打断的提示：在顶部显示 12 秒
+        if let Some(text) = self.hint.clone() {
+            let start = *self.hint_at.get_or_insert(t_now);
+            if t_now - start > 12.0 {
+                self.hint = None;
+                self.hint_at = None;
+            } else {
+                let font = theme::cjk_font(short * 0.023);
+                let g = painter.layout_no_wrap(text, font, pal.primary);
+                let bw = g.size().x + short * 0.05;
+                let bh = g.size().y + short * 0.022;
+                let box_rect = egui::Rect::from_center_size(
+                    egui::pos2(rect.center().x, rect.top() + short * 0.085),
+                    egui::vec2(bw, bh),
+                );
+                painter.rect_filled(box_rect, bh * 0.5, pal.outline);
+                painter.galley(
+                    egui::pos2(
+                        box_rect.center().x - g.size().x * 0.5,
+                        box_rect.center().y - g.size().y * 0.5,
+                    ),
+                    g,
+                    pal.primary,
+                );
             }
         }
 
@@ -330,6 +397,18 @@ impl eframe::App for App {
                 &mut self.settings_page,
                 &mut self.capturing,
             );
+        }
+
+        // 番茄钟快照：只在状态或阶段变化时写一次，不每秒落盘
+        if self.pomo.state != self.prev_state || self.pomo.phase != self.prev_phase {
+            self.prev_state = self.pomo.state;
+            self.prev_phase = self.pomo.phase;
+            self.cfg.saved_pomo = self.pomo.snapshot().map(|(ph, done, rem)| config::SavedPomo {
+                phase: ph.id().to_owned(),
+                done_focus: done,
+                remaining_secs: rem,
+                at: now.timestamp(),
+            });
         }
 
         if self.cfg.pomodoro != before_pomo {

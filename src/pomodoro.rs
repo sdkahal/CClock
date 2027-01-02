@@ -17,6 +17,22 @@ impl Phase {
             Phase::LongBreak => "长休息",
         }
     }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Phase::Focus => "focus",
+            Phase::ShortBreak => "short",
+            Phase::LongBreak => "long",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Phase {
+        match s {
+            "short" => Phase::ShortBreak,
+            "long" => Phase::LongBreak,
+            _ => Phase::Focus,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -197,6 +213,29 @@ impl Pomodoro {
                 .unwrap_or(0.0),
             None => 0.0,
         }
+    }
+
+    /// 存一份快照；只有正在跑或暂停时才有意义
+    pub fn snapshot(&self) -> Option<(Phase, u32, u64)> {
+        match self.state {
+            State::Running | State::Paused => {
+                Some((self.phase, self.done_focus, self.remaining().as_secs()))
+            }
+            _ => None,
+        }
+    }
+
+    /// 从快照恢复：以“已暂停”的状态接上，不自己偷偷开始
+    pub fn restore(&mut self, cfg: &Cfg, phase: Phase, done_focus: u32, remaining_secs: u64) {
+        self.phase = phase;
+        self.done_focus = done_focus;
+        self.total = Self::phase_total(cfg, phase);
+        let left = remaining_secs.min(self.total.as_secs());
+        self.paused_left = Duration::from_secs(left);
+        self.end_at = None;
+        self.state = State::Paused;
+        self.ended = None;
+        self.alert_at = None;
     }
 
     /// 待机时跟着设置里的时长变化

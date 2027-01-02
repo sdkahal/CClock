@@ -97,6 +97,7 @@ fn page_clock(ui: &mut egui::Ui, cfg: &mut Config) {
         ui.checkbox(&mut cfg.show_seconds, "显示秒");
         ui.checkbox(&mut cfg.show_date, "显示日期");
     });
+    ui.checkbox(&mut cfg.burn_in_shift, "防烧屏（每 5 分钟轻微平移 2 像素）");
     ui.checkbox(&mut cfg.window_mode, "窗口模式（不铺满副屏，可拖动）");
     ui.separator();
     ui.label(format!("当前显示器：{}", cfg.monitor));

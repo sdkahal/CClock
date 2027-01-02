@@ -81,7 +81,7 @@ pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
     let date_font = date_font * DATE_SCALE;
 
     let line_h = date_font * 1.35;
-    let week_font = date_font * 0.78;
+    let week_font = date_font * 0.70;
 
     let date_str = format!("{}年{}月{}日", dt.year(), dt.month(), dt.day());
     let week_str = weekday_cn(dt.weekday());
@@ -128,8 +128,9 @@ pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
         }
     }
     p.rect_filled(pill, r, pal.outline);
+    // 中文字形的度量偏上，往下补一点才视觉居中
     p.text(
-        pill.center(),
+        pos2(pill.center().x, pill.center().y + week_font * 0.055),
         Align2::CENTER_CENTER,
         week_str,
         theme::cjk_font(week_font),

@@ -37,10 +37,32 @@ pub struct CustomColors {
     pub outline: Option<String>,
 }
 
+/// 关掉程序时存下的番茄钟快照，下次打开提示“上次被打断”。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedPomo {
+    /// focus / short / long
+    pub phase: String,
+    pub done_focus: u32,
+    pub remaining_secs: u64,
+    pub at: i64,
+}
+
+impl Default for SavedPomo {
+    fn default() -> Self {
+        Self {
+            phase: "focus".to_owned(),
+            done_focus: 0,
+            remaining_secs: 0,
+            at: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// 主题 id: midnight / minimal / amber / celadon / cyber
+    /// 主题 id: midnight / minimal / amber / celadon
     pub theme: String,
     /// 表盘: digital / analog / flip
     pub dial: String,
@@ -57,6 +79,11 @@ pub struct Config {
     pub shadow: f32,
     /// 阴影方向和长度是否随时间（太阳位置）变化
     pub shadow_follow_time: bool,
+    /// 防烧屏：每隔几分钟把整个钟面微平移几像素
+    pub burn_in_shift: bool,
+    /// 番茄钟快照（仅在 Running/Paused 时存在）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_pomo: Option<SavedPomo>,
     /// 自定义提示音 wav 路径，空字符串 = 内置音
     pub sound: String,
     /// 提醒遮罩闪烁秒数
@@ -87,6 +114,8 @@ impl Default for Config {
             corner_radius: 14.0,
             shadow: 0.30,
             shadow_follow_time: true,
+            burn_in_shift: true,
+            saved_pomo: None,
             sound: String::new(),
             flash_secs: 3.0,
             window_mode: false,

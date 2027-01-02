@@ -23,16 +23,14 @@ pub enum ThemeKind {
     Minimal,
     Amber,
     Celadon,
-    Cyber,
 }
 
 impl ThemeKind {
-    pub const ALL: [ThemeKind; 5] = [
+    pub const ALL: [ThemeKind; 4] = [
         ThemeKind::Midnight,
         ThemeKind::Minimal,
         ThemeKind::Amber,
         ThemeKind::Celadon,
-        ThemeKind::Cyber,
     ];
 
     pub fn id(self) -> &'static str {
@@ -41,7 +39,6 @@ impl ThemeKind {
             ThemeKind::Minimal => "minimal",
             ThemeKind::Amber => "amber",
             ThemeKind::Celadon => "celadon",
-            ThemeKind::Cyber => "cyber",
         }
     }
 
@@ -50,7 +47,6 @@ impl ThemeKind {
             "minimal" => ThemeKind::Minimal,
             "amber" => ThemeKind::Amber,
             "celadon" => ThemeKind::Celadon,
-            "cyber" => ThemeKind::Cyber,
             _ => ThemeKind::Midnight,
         }
     }
@@ -61,7 +57,6 @@ impl ThemeKind {
             ThemeKind::Minimal => "极简白",
             ThemeKind::Amber => "琥珀怀旧",
             ThemeKind::Celadon => "青瓷",
-            ThemeKind::Cyber => "赛博霓虹",
         }
     }
 
@@ -94,13 +89,6 @@ impl ThemeKind {
                 secondary: Color32::from_rgb(0x5C, 0x71, 0x68),
                 accent: Color32::from_rgb(0x2E, 0x7D, 0x63),
                 outline: Color32::from_rgb(0xCF, 0xDC, 0xD5),
-            },
-            ThemeKind::Cyber => Palette {
-                bg: Color32::from_rgb(0x05, 0x06, 0x0A),
-                primary: Color32::from_rgb(0xE6, 0xFB, 0xFF),
-                secondary: Color32::from_rgb(0x6E, 0x7A, 0x8A),
-                accent: Color32::from_rgb(0x22, 0xD3, 0xEE),
-                outline: Color32::from_rgb(0xFF, 0x4F, 0xD8),
             },
         }
     }
