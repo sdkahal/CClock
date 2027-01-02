@@ -39,6 +39,7 @@ struct App {
     prev_phase: Phase,
     hint: Option<String>,
     hint_at: Option<f64>,
+    applied_font: String,
 }
 
 impl App {
@@ -71,6 +72,7 @@ impl App {
         }
         let applied_window_mode = cfg.window_mode;
         let applied_monitor = cfg.monitor.clone();
+        let cfg_font = cfg.font_path.clone();
         let prev_state = pomo.state;
         let prev_phase = pomo.phase;
         Self {
@@ -93,6 +95,7 @@ impl App {
             prev_phase,
             hint,
             hint_at: None,
+            applied_font: cfg_font,
         }
     }
 
@@ -154,6 +157,34 @@ impl App {
         }
     }
 
+    /// 显示器插拔 / 分辨率变化：重新枚举一次；
+    /// 选中的那块不在了就退回主屏，但不改配置里你选的名字。
+    fn on_displays_changed(&mut self, ctx: &egui::Context) {
+        self.monitors = platform::list_monitors();
+        log(&format!(
+            "--- displays changed: {} monitor(s)",
+            self.monitors.len()
+        ));
+        if self
+            .monitors
+            .iter()
+            .any(|m| m.name.eq_ignore_ascii_case(&self.cfg.monitor))
+        {
+            return;
+        }
+        let fallback = self
+            .monitors
+            .iter()
+            .find(|m| m.primary)
+            .or_else(|| self.monitors.first())
+            .cloned();
+        if let Some(m) = fallback {
+            self.monitor = (m.x, m.y, m.width, m.height);
+            self.apply_window_mode(ctx);
+            log(&format!("--- target monitor gone, moved to {}", m.name));
+        }
+    }
+
     fn handle_tray(&mut self, a: tray::Action, ctx: &egui::Context) {
         match a {
             tray::Action::ShowHide => self.toggle_visible(ctx),
@@ -163,6 +194,7 @@ impl App {
             tray::Action::DialFlip => self.cfg.dial = "flip".to_owned(),
             tray::Action::StartPause => self.start_pause(),
             tray::Action::Settings => self.open_settings = true,
+            tray::Action::DisplaysChanged => self.on_displays_changed(ctx),
             tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -248,6 +280,13 @@ impl eframe::App for App {
             match e {
                 hotkey::Event::Pomodoro => self.start_pause(),
             }
+        }
+
+        // 换了字体：重新加载整套字体
+        if self.cfg.font_path != self.applied_font {
+            self.applied_font = self.cfg.font_path.clone();
+            let loaded = setup_fonts(ctx, &self.cfg.font_path);
+            log(&format!("--- fonts reloaded: {:?}", loaded));
         }
 
         // 设置里换了显示器：立即把窗口搬过去
@@ -497,16 +536,56 @@ fn log(msg: &str) {
     }
 }
 
-fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
+/// 从磁盘读一个字体文件加进 fonts。只接受 TrueType / OpenType 头，
+/// 非法或读不到就返回 None（然后自然回退到系统字体）。
+fn load_font_file(
+    fonts: &mut egui::FontDefinitions,
+    key: &str,
+    path: &str,
+    loaded: &mut Vec<String>,
+) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let ok = bytes.len() > 12
+        && (bytes.starts_with(b"ttcf")
+            || bytes.starts_with(b"OTTO")
+            || bytes.starts_with(b"true")
+            || bytes.starts_with(b"typ1")
+            || bytes.starts_with(&[0x00, 0x01, 0x00, 0x00]));
+    if !ok {
+        return None;
+    }
+    fonts
+        .font_data
+        .insert(key.to_owned(), egui::FontData::from_owned(bytes).into());
+    loaded.push(path.to_owned());
+    Some(key.to_owned())
+}
+
+fn first_readable(
+    fonts: &mut egui::FontDefinitions,
+    key: &str,
+    cands: &[&str],
+    loaded: &mut Vec<String>,
+) -> Option<String> {
+    for path in cands {
+        if let Some(k) = load_font_file(fonts, key, path, loaded) {
+            return Some(k);
+        }
+    }
+    None
+}
+
+fn setup_fonts(ctx: &egui::Context, font_path: &str) -> Vec<String> {
     const BOLD_CANDIDATES: [&str; 3] = [
         "C:/Windows/Fonts/seguibl.ttf",
         "C:/Windows/Fonts/segoeuib.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
     ];
-    const CJK_CANDIDATES: [&str; 3] = [
+    const CJK_CANDIDATES: [&str; 4] = [
         "C:/Windows/Fonts/simhei.ttf",
         "C:/Windows/Fonts/Deng.ttf",
         "C:/Windows/Fonts/DengXian.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
     ];
 
     let mut fonts = egui::FontDefinitions::default();
@@ -517,39 +596,41 @@ fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
         .unwrap_or_default();
     let mut loaded: Vec<String> = Vec::new();
 
-    let mut load = |key: &str, cands: &[&str], loaded: &mut Vec<String>| -> Option<String> {
-        for path in cands {
-            if let Ok(bytes) = std::fs::read(path) {
-                fonts
-                    .font_data
-                    .insert(key.to_owned(), egui::FontData::from_owned(bytes).into());
-                loaded.push((*path).to_owned());
-                return Some(key.to_owned());
-            }
-        }
+    // 用户选的字体排在最前；它缺哪个字就用后面的字体补
+    let chosen = if font_path.trim().is_empty() {
         None
+    } else {
+        load_font_file(&mut fonts, "cclock_user", font_path, &mut loaded)
     };
+    let bold = first_readable(&mut fonts, "cclock_bold", &BOLD_CANDIDATES, &mut loaded);
+    let cjk = first_readable(&mut fonts, "cclock_cjk", &CJK_CANDIDATES, &mut loaded);
 
-    let bold = load("cclock_bold", &BOLD_CANDIDATES, &mut loaded);
-    let cjk = load("cclock_cjk", &CJK_CANDIDATES, &mut loaded);
-
-    let mut prop = defaults.clone();
-    if let Some(name) = &cjk {
-        prop.insert(0, name.clone());
+    // 普通字体族：用户字体 > 粗体（数字） > 中文字体 > egui 自带
+    let mut prop: Vec<String> = Vec::new();
+    if let Some(n) = &chosen {
+        prop.push(n.clone());
     }
-    if let Some(name) = &bold {
-        prop.insert(0, name.clone());
+    if let Some(n) = &bold {
+        prop.push(n.clone());
     }
+    if let Some(n) = &cjk {
+        prop.push(n.clone());
+    }
+    prop.extend(defaults.iter().cloned());
     fonts.families.insert(egui::FontFamily::Proportional, prop);
 
-    let mut cjk_only = Vec::new();
-    if let Some(name) = &cjk {
-        cjk_only.push(name.clone());
+    // 日期/问候专用族：用户字体 > 中文字体 > 自带（保证中英文基线一致）
+    let mut cjk_family: Vec<String> = Vec::new();
+    if let Some(n) = &chosen {
+        cjk_family.push(n.clone());
     }
-    cjk_only.extend(defaults.iter().cloned());
+    if let Some(n) = &cjk {
+        cjk_family.push(n.clone());
+    }
+    cjk_family.extend(defaults.iter().cloned());
     fonts
         .families
-        .insert(egui::FontFamily::Name(theme::CJK_FAMILY.into()), cjk_only);
+        .insert(egui::FontFamily::Name(theme::CJK_FAMILY.into()), cjk_family);
 
     ctx.set_fonts(fonts);
     loaded
@@ -622,7 +703,7 @@ fn main() -> eframe::Result<()> {
         "CClock",
         options,
         Box::new(move |cc| {
-            let loaded = setup_fonts(&cc.egui_ctx);
+            let loaded = setup_fonts(&cc.egui_ctx, &cfg.font_path);
             log(&format!("--- fonts: {:?}", loaded));
 
             let combos = Arc::new(Mutex::new((

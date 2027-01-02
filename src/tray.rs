@@ -12,11 +12,14 @@ pub enum Action {
     DialFlip,
     StartPause,
     Settings,
+    /// 显示器插拔 / 分辨率变化
+    DisplaysChanged,
     Quit,
 }
 
 const WM_TRAY: u32 = 0x0400 + 1;
 const WM_TIP: u32 = 0x0400 + 2;
+const WM_DISPLAYCHANGE: u32 = 0x007E;
 
 const CMD_SHOW: usize = 1;
 const CMD_WINDOW: usize = 2;
@@ -41,6 +44,10 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+fn send_action(act: Action) {
+    send_action(act);
+}
+
 fn emit(cmd: usize) {
     let act = match cmd {
         CMD_SHOW => Action::ShowHide,
@@ -53,12 +60,7 @@ fn emit(cmd: usize) {
         CMD_QUIT => Action::Quit,
         _ => return,
     };
-    if let Ok(g) = SHARED.lock() {
-        if let Some(s) = g.as_ref() {
-            let _ = s.tx.send(act);
-            s.egui.request_repaint();
-        }
-    }
+    send_action(act);
 }
 
 
@@ -217,6 +219,10 @@ unsafe extern "system" fn wndproc(
             if ev == WM_RBUTTONUP || ev == WM_LBUTTONUP {
                 show_menu(hwnd);
             }
+            0
+        }
+        WM_DISPLAYCHANGE => {
+            send_action(Action::DisplaysChanged);
             0
         }
         WM_TIP => {

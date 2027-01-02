@@ -215,6 +215,46 @@ fn page_theme(ui: &mut egui::Ui, cfg: &mut Config) {
         }
         ui.label(format!("当前：{}", ThemeKind::from_id(&cfg.theme).label()));
     });
+
+    ui.separator();
+    ui.label("字体（作用于全部文字，含中文）");
+    const PRESETS: [(&str, &str); 7] = [
+        ("", "默认（系统组合）"),
+        ("C:/Windows/Fonts/simhei.ttf", "黑体"),
+        ("C:/Windows/Fonts/Deng.ttf", "等线"),
+        ("C:/Windows/Fonts/simkai.ttf", "楷体"),
+        ("C:/Windows/Fonts/msyh.ttc", "微软雅黑"),
+        ("C:/Windows/Fonts/consola.ttf", "Consolas 等宽"),
+        ("C:/Windows/Fonts/georgia.ttf", "Georgia 衷线"),
+    ];
+    let current = PRESETS
+        .iter()
+        .find(|(p, _)| *p == cfg.font_path)
+        .map(|(_, n)| (*n).to_owned())
+        .unwrap_or_else(|| "自定义文件".to_owned());
+    egui::ComboBox::from_label("字体")
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            for (path, name) in PRESETS {
+                if ui.selectable_label(cfg.font_path == path, name).clicked() {
+                    cfg.font_path = path.to_owned();
+                }
+            }
+        });
+    ui.horizontal(|ui| {
+        if ui.button("浏览字体文件").clicked() {
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("字体", &["ttf", "otf", "ttc"])
+                .pick_file()
+            {
+                cfg.font_path = p.display().to_string();
+            }
+        }
+        if ui.button("恢复默认字体").clicked() {
+            cfg.font_path.clear();
+        }
+    });
+    ui.label(egui::RichText::new("ttc 合集只取第 1 个字重；文件被删或损坏会自动退回默认").weak());
 }
 
 fn hotkey_row(

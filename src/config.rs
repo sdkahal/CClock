@@ -81,6 +81,8 @@ pub struct Config {
     pub shadow_follow_time: bool,
     /// 防烧屏：每隔几分钟把整个钟面微平移几像素
     pub burn_in_shift: bool,
+    /// 自定义字体文件路径（空 = 用内置系统字体组合）
+    pub font_path: String,
     /// 番茄钟快照（仅在 Running/Paused 时存在）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_pomo: Option<SavedPomo>,
@@ -115,6 +117,7 @@ impl Default for Config {
             shadow: 0.30,
             shadow_follow_time: true,
             burn_in_shift: true,
+            font_path: String::new(),
             saved_pomo: None,
             sound: String::new(),
             flash_secs: 3.0,
