@@ -36,7 +36,7 @@ pub fn stop() {
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::Media::Audio::PlaySoundW;
-        let _ = PlaySoundW(std::ptr::null(), 0, 0);
+        let _ = PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0);
     }
 }
 
@@ -55,6 +55,6 @@ fn play_file(path: &std::path::Path) {
         .chain(std::iter::once(0))
         .collect();
     unsafe {
-        let _ = PlaySoundW(wide.as_ptr(), 0, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        let _ = PlaySoundW(wide.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
     }
 }
