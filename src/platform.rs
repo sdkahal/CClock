@@ -68,3 +68,91 @@ pub fn pick_monitor(list: &[MonitorInfo], wanted: &str) -> Option<MonitorInfo> {
         .cloned()
         .or_else(|| list.first().cloned())
 }
+
+/// 开机自启：往“当前用户启动项”写一行，卸载时自动失效（绿色版的唯一系统改动）。
+#[cfg(windows)]
+pub fn autostart_set(enable: bool) -> bool {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_SET_VALUE, REG_SZ,
+    };
+
+    let sub: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let name: Vec<u16> = "CClock".encode_utf16().chain(std::iter::once(0)).collect();
+
+    unsafe {
+        let mut key: HKEY = std::mem::zeroed();
+        let rc = RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_SET_VALUE, &mut key);
+        if rc != 0 {
+            return false;
+        }
+        let ok = if enable {
+            let exe = std::env::current_exe().unwrap_or_default();
+            let mut val: Vec<u16> = exe.to_string_lossy().encode_utf16().collect();
+            val.push(0);
+            RegSetValueExW(
+                key,
+                name.as_ptr(),
+                0,
+                REG_SZ,
+                val.as_ptr() as *const u8,
+                (val.len() * 2) as u32,
+            ) == 0
+        } else {
+            RegDeleteValueW(key, name.as_ptr()) == 0
+        };
+        RegCloseKey(key);
+        ok
+    }
+}
+
+#[cfg(not(windows))]
+pub fn autostart_set(_enable: bool) -> bool {
+    false
+}
+
+/// 单实例：拿一个全局命名的互斥体，拿不到说明已经开了一个。
+#[cfg(windows)]
+pub fn single_instance() -> bool {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let name: Vec<u16> = "Local\\CClock_SingleInstance"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let h = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
+        if h as isize == 0 {
+            return true;
+        }
+        GetLastError() != ERROR_ALREADY_EXISTS
+    }
+}
+
+#[cfg(not(windows))]
+pub fn single_instance() -> bool {
+    true
+}
+
+#[cfg(windows)]
+pub fn message_box(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
+    let body: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = "CClock".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            body.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn message_box(_text: &str) {}

@@ -1,5 +1,7 @@
 use crate::audio;
 use crate::config::{Config, CustomColors};
+use crate::hotkey::Combo;
+use crate::platform;
 use crate::theme::{self, ThemeKind};
 use eframe::egui;
 
@@ -25,17 +27,18 @@ pub fn settings_window(
     open: &mut bool,
     cfg: &mut Config,
     page: &mut usize,
+    capturing: &mut Option<usize>,
 ) {
     let mut is_open = *open;
     egui::Window::new("设置")
         .open(&mut is_open)
         .collapsible(false)
         .resizable(false)
-        .default_width(460.0)
+        .default_width(470.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                for (i, name) in ["时钟", "番茄钟", "主题"].iter().enumerate() {
+                for (i, name) in ["时钟", "番茄钟", "主题", "快捷键", "系统"].iter().enumerate() {
                     if ui.selectable_label(*page == i, *name).clicked() {
                         *page = i;
                     }
@@ -45,14 +48,16 @@ pub fn settings_window(
             match *page {
                 0 => page_clock(ui, cfg),
                 1 => page_pomodoro(ui, cfg),
-                _ => page_theme(ui, cfg),
+                2 => page_theme(ui, cfg),
+                3 => page_hotkey(ui, cfg, capturing),
+                _ => page_system(ui, cfg),
             }
             ui.separator();
             ui.label(format!(
                 "配置：{}",
                 crate::config::exe_dir().join("CClock.toml").display()
             ));
-            ui.label("F1 开关面板 · F2 切表盘 · F3 开始/暂停番茄钟");
+            ui.label("F1 设置 · F2 切表盘 · F3 番茄钟开始/暂停 · Ctrl+Alt+H 隐藏");
         });
     *open = is_open;
 }
@@ -73,9 +78,10 @@ fn page_clock(ui: &mut egui::Ui, cfg: &mut Config) {
         ui.checkbox(&mut cfg.show_seconds, "显示秒");
         ui.checkbox(&mut cfg.show_date, "显示日期");
     });
+    ui.checkbox(&mut cfg.window_mode, "窗口模式（不铺满副屏，可拖动）");
     ui.separator();
     ui.label(format!("当前显示器：{}", cfg.monitor));
-    ui.label("换屏请在 CClock.toml 里改 monitor，或在设置里重启后自动重选");
+    ui.label("想换屏就把 CClock.toml 里的 monitor 改掉（或删掉让它自动选副屏）");
 }
 
 fn page_pomodoro(ui: &mut egui::Ui, cfg: &mut Config) {
@@ -156,4 +162,47 @@ fn page_theme(ui: &mut egui::Ui, cfg: &mut Config) {
         }
         ui.label(format!("当前：{}", ThemeKind::from_id(&cfg.theme).label()));
     });
+}
+
+fn hotkey_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    value: &mut String,
+    idx: usize,
+    capturing: &mut Option<usize>,
+) {
+    ui.horizontal(|ui| {
+        ui.label(name);
+        if *capturing == Some(idx) {
+            ui.label(egui::RichText::new("请按下新组合键（Esc 取消）").strong());
+        } else {
+            ui.label(egui::RichText::new(Combo::parse(value).text()).monospace());
+            if ui.button("改键").clicked() {
+                *capturing = Some(idx);
+            }
+        }
+    });
+}
+
+fn page_hotkey(ui: &mut egui::Ui, cfg: &mut Config, capturing: &mut Option<usize>) {
+    hotkey_row(ui, "开始 / 暂停番茄钟", &mut cfg.hotkey_pomodoro, 0, capturing);
+    hotkey_row(ui, "显示 / 隐藏窗口", &mut cfg.hotkey_hide, 1, capturing);
+    ui.add_space(6.0);
+    if ui.button("恢复默认按键").clicked() {
+        cfg.hotkey_pomodoro = "ctrl+alt+p".to_owned();
+        cfg.hotkey_hide = "ctrl+alt+h".to_owned();
+    }
+    ui.label("说明：快捷键是后台监视按键实现的，不会抢注系统热键，所以不会跟其他软件冲突；");
+    ui.label("代价是有约 0.1 秒延迟，并且组合键要按住约 0.1 秒才触发。");
+}
+
+fn page_system(ui: &mut egui::Ui, cfg: &mut Config) {
+    if ui.checkbox(&mut cfg.autostart, "开机自动启动").changed() {
+        platform::autostart_set(cfg.autostart);
+    }
+    ui.label("（绿色版唯一会写系统的地方：当前用户的启动项，关掉开关就会删掉）");
+    ui.separator();
+    ui.label(format!("版本 {}", env!("CARGO_PKG_VERSION")));
+    ui.label("托盘图标：右键可切表盘、开关窗口模式、退出。");
+    ui.label("关闭窗口按钮 = 收进托盘，退出请在托盘菜单里点「退出」。");
 }

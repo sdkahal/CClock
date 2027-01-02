@@ -4,12 +4,15 @@ mod audio;
 mod bottombar;
 mod clock;
 mod config;
+mod hotkey;
 mod platform;
 mod pomodoro;
 mod theme;
+mod tray;
 mod ui;
 
 use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{Local, Timelike};
@@ -23,11 +26,27 @@ struct App {
     pomo: pomodoro::Pomodoro,
     open_settings: bool,
     settings_page: usize,
+    capturing: Option<usize>,
+    tray: Option<tray::Tray>,
+    hk_rx: Option<mpsc::Receiver<hotkey::Event>>,
+    combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
+    monitor: (i32, i32, i32, i32),
+    applied_window_mode: bool,
+    hidden: bool,
+    ticks: u32,
 }
 
 impl App {
-    fn new(cfg: config::Config, cfg_path: PathBuf) -> Self {
+    fn new(
+        cfg: config::Config,
+        cfg_path: PathBuf,
+        tray: Option<tray::Tray>,
+        hk_rx: mpsc::Receiver<hotkey::Event>,
+        combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
+        monitor: (i32, i32, i32, i32),
+    ) -> Self {
         let pomo = pomodoro::Pomodoro::new(&cfg.pomodoro);
+        let applied_window_mode = cfg.window_mode;
         Self {
             cfg,
             cfg_path,
@@ -35,6 +54,14 @@ impl App {
             pomo,
             open_settings: false,
             settings_page: 0,
+            capturing: None,
+            tray,
+            hk_rx: Some(hk_rx),
+            combos,
+            monitor,
+            applied_window_mode,
+            hidden: false,
+            ticks: 0,
         }
     }
 
@@ -46,7 +73,6 @@ impl App {
         };
     }
 
-    /// 开始 / 暂停 / 继续 / 收下提醒
     fn start_pause(&mut self) {
         let cfg = &self.cfg.pomodoro;
         match self.pomo.state {
@@ -60,11 +86,98 @@ impl App {
         }
     }
 
-    /// 提醒态：接受下一段并直接开始
     fn accept_next(&mut self) {
         self.pomo.accept_next(&self.cfg.pomodoro);
         let cfg = &self.cfg.pomodoro;
         self.pomo.start(cfg);
+    }
+
+    fn toggle_visible(&mut self, ctx: &egui::Context) {
+        self.hidden = !self.hidden;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(!self.hidden));
+    }
+
+    fn apply_window_mode(&self, ctx: &egui::Context) {
+        let (mx, my, mw, mh) = self.monitor;
+        if self.cfg.window_mode {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(640.0, 400.0)));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                mx as f32 + 60.0,
+                my as f32 + 60.0,
+            )));
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                mw as f32, mh as f32,
+            )));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                mx as f32, my as f32,
+            )));
+        }
+    }
+
+    fn refresh_combos(&self) {
+        if let Ok(mut g) = self.combos.lock() {
+            *g = (
+                hotkey::Combo::parse(&self.cfg.hotkey_pomodoro),
+                hotkey::Combo::parse(&self.cfg.hotkey_hide),
+            );
+        }
+    }
+
+    fn handle_tray(&mut self, a: tray::Action, ctx: &egui::Context) {
+        match a {
+            tray::Action::ShowHide => self.toggle_visible(ctx),
+            tray::Action::WindowMode => self.cfg.window_mode = !self.cfg.window_mode,
+            tray::Action::DialDigital => self.cfg.dial = "digital".to_owned(),
+            tray::Action::DialAnalog => self.cfg.dial = "analog".to_owned(),
+            tray::Action::DialFlip => self.cfg.dial = "flip".to_owned(),
+            tray::Action::StartPause => self.start_pause(),
+            tray::Action::Settings => self.open_settings = true,
+            tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    /// 改键：捕获下一次按键，Esc 取消
+    fn handle_capture(&mut self, ctx: &egui::Context) {
+        let Some(idx) = self.capturing else {
+            return;
+        };
+        let mut assign: Option<hotkey::Combo> = None;
+        let mut cancel = false;
+        ctx.input(|i| {
+            for ev in &i.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed,
+                    modifiers,
+                    ..
+                } = ev
+                {
+                    if !pressed {
+                        continue;
+                    }
+                    if *key == egui::Key::Escape {
+                        cancel = true;
+                        continue;
+                    }
+                    if let Some(c) = hotkey::Combo::from_egui(*key, *modifiers) {
+                        assign = Some(c);
+                    }
+                }
+            }
+        });
+        if let Some(c) = assign {
+            let txt = c.text().to_lowercase();
+            if idx == 0 {
+                self.cfg.hotkey_pomodoro = txt;
+            } else {
+                self.cfg.hotkey_hide = txt;
+            }
+            self.refresh_combos();
+            self.capturing = None;
+        } else if cancel {
+            self.capturing = None;
+        }
     }
 }
 
@@ -73,18 +186,59 @@ impl eframe::App for App {
         let before = self.cfg.clone();
         let before_pomo = self.cfg.pomodoro.clone();
 
-        // 快捷键：F1 设置，F2 切表盘，F3 开始/暂停
-        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
-            self.open_settings = !self.open_settings;
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::F2)) {
-            self.cycle_dial();
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
-            self.start_pause();
+        // 改键捕获期间，不响应其他快捷键
+        if self.capturing.is_some() {
+            self.handle_capture(ctx);
+        } else {
+            if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+                self.open_settings = !self.open_settings;
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::F2)) {
+                self.cycle_dial();
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
+                self.start_pause();
+            }
         }
 
-        // 计时：一段走完就响铃并进入提醒态
+        // 托盘菜单
+        let mut acts: Vec<tray::Action> = Vec::new();
+        if let Some(t) = &self.tray {
+            acts = t.poll();
+        }
+        for a in acts {
+            self.handle_tray(a, ctx);
+        }
+
+        // 全局快捷键
+        let mut hk: Vec<hotkey::Event> = Vec::new();
+        if let Some(rx) = &self.hk_rx {
+            while let Ok(e) = rx.try_recv() {
+                hk.push(e);
+            }
+        }
+        for e in hk {
+            match e {
+                hotkey::Event::Pomodoro => self.start_pause(),
+                hotkey::Event::Hide => self.toggle_visible(ctx),
+            }
+        }
+
+        // 窗口模式切换
+        if self.cfg.window_mode != self.applied_window_mode {
+            self.applied_window_mode = self.cfg.window_mode;
+            self.apply_window_mode(ctx);
+        }
+        // 小窗下拖拽空白处移动（无边框窗口不自带拖动）
+        if self.cfg.window_mode
+            && ctx.input(|i| i.pointer.primary_pressed())
+            && !ctx.wants_pointer_input()
+            && !self.open_settings
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+
+        // 计时
         if let Some(_ended) = self.pomo.tick() {
             audio::play(&self.cfg.sound);
         }
@@ -129,7 +283,7 @@ impl eframe::App for App {
             }
         }
 
-        // 提醒遮罩
+        // 提醒遮罩：闪完后直接全黑
         if self.pomo.state == State::Alerting {
             let flash = self.cfg.flash_secs.max(0.0);
             let flashing = self.pomo.flashing(flash);
@@ -137,7 +291,7 @@ impl eframe::App for App {
             let alpha = if flashing {
                 0.50 + 0.22 * (elapsed * std::f32::consts::TAU * 2.0).sin()
             } else {
-                0.78
+                1.0
             };
 
             let ended_focus = self.pomo.ended == Some(Phase::Focus);
@@ -161,15 +315,9 @@ impl eframe::App for App {
                 )
             };
 
-            if let Some(act) = bottombar::alert(
-                ctx,
-                &pal,
-                short,
-                &title,
-                &sub,
-                &next_label,
-                alpha,
-            ) {
+            if let Some(act) =
+                bottombar::alert(ctx, &pal, short, &title, &sub, &next_label, alpha)
+            {
                 match act {
                     bottombar::AlertAction::Next => self.accept_next(),
                     bottombar::AlertAction::Later => {
@@ -181,15 +329,43 @@ impl eframe::App for App {
         }
 
         if self.open_settings {
-            ui::settings_window(ctx, &mut self.open_settings, &mut self.cfg, &mut self.settings_page);
+            ui::settings_window(
+                ctx,
+                &mut self.open_settings,
+                &mut self.cfg,
+                &mut self.settings_page,
+                &mut self.capturing,
+            );
         }
 
         if self.cfg.pomodoro != before_pomo {
             let p = self.cfg.pomodoro.clone();
             self.pomo.refresh_idle(&p);
         }
+        if self.cfg.hotkey_pomodoro != before.hotkey_pomodoro
+            || self.cfg.hotkey_hide != before.hotkey_hide
+        {
+            self.refresh_combos();
+        }
         if self.cfg != before {
             self.cfg.save(&self.cfg_path);
+        }
+
+        // 托盘悬停提示：每秒刷新一次
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks % 60 == 0 {
+            if let Some(t) = &self.tray {
+                let tip = match self.pomo.state {
+                    State::Running => format!(
+                        "CClock {}\n{} 中 {}",
+                        now.format("%H:%M"),
+                        self.pomo.phase.label(),
+                        pomodoro::mmss(self.pomo.remaining())
+                    ),
+                    _ => format!("CClock {}", now.format("%H:%M")),
+                };
+                t.set_tooltip(&tip.replace('\n', " · "));
+            }
         }
 
         // 重绘调度：闪烁时连帧，其余每秒一次
@@ -281,7 +457,17 @@ fn main() -> eframe::Result<()> {
     let cfg_path = config::exe_dir().join("CClock.toml");
     let mut cfg = config::Config::load(&cfg_path);
 
+    if !platform::single_instance() {
+        platform::message_box("CClock 已经在运行了（看右下角托盘图标）。");
+        return Ok(());
+    }
+
     audio::ensure_builtin();
+
+    // 开机自启开着就把当前路径重新写一遍，避免 exe 被挪了位置后失效
+    if cfg.autostart {
+        platform::autostart_set(true);
+    }
 
     let monitors = platform::list_monitors();
     log(&format!("--- startup: {} monitor(s)", monitors.len()));
@@ -306,13 +492,26 @@ fn main() -> eframe::Result<()> {
     }
     log(&format!("--- window: {}x{} at ({},{})", pw, ph, px, py));
 
+    let monitor = (px, py, pw, ph);
+
+    let (win_w, win_h) = if cfg.window_mode {
+        (640.0, 400.0)
+    } else {
+        (pw as f32, ph as f32)
+    };
+    let (win_x, win_y) = if cfg.window_mode {
+        (px as f32 + 60.0, py as f32 + 60.0)
+    } else {
+        (px as f32, py as f32)
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CClock")
             .with_decorations(false)
             .with_resizable(false)
-            .with_inner_size([pw as f32, ph as f32])
-            .with_position([px as f32, py as f32]),
+            .with_inner_size([win_w, win_h])
+            .with_position([win_x, win_y]),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -323,7 +522,23 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             let loaded = setup_fonts(&cc.egui_ctx);
             log(&format!("--- fonts: {:?}", loaded));
-            Ok(Box::new(App::new(cfg.clone(), cfg_path.clone())))
+
+            let combos = Arc::new(Mutex::new((
+                hotkey::Combo::parse(&cfg.hotkey_pomodoro),
+                hotkey::Combo::parse(&cfg.hotkey_hide),
+            )));
+            let hk_rx = hotkey::spawn(cc.egui_ctx.clone(), combos.clone());
+            let tray = tray::Tray::new();
+            log(&format!("--- tray: {}", tray.is_some()));
+
+            Ok(Box::new(App::new(
+                cfg.clone(),
+                cfg_path.clone(),
+                tray,
+                hk_rx,
+                combos,
+                monitor,
+            )))
         }),
     )
 }

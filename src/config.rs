@@ -57,6 +57,14 @@ pub struct Config {
     pub sound: String,
     /// 提醒遮罩闪烁秒数
     pub flash_secs: f32,
+    /// 窗口模式：true = 小窗，false = 铺满副屏
+    pub window_mode: bool,
+    /// 开机自启（写注册表当前用户启动项）
+    pub autostart: bool,
+    /// 全局快捷键：开始/暂停番茄钟
+    pub hotkey_pomodoro: String,
+    /// 全局快捷键：显示/隐藏窗口
+    pub hotkey_hide: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom: Option<CustomColors>,
     pub pomodoro: Pomodoro,
@@ -75,6 +83,10 @@ impl Default for Config {
             shadow: 0.30,
             sound: String::new(),
             flash_secs: 3.0,
+            window_mode: false,
+            autostart: false,
+            hotkey_pomodoro: "ctrl+alt+p".to_owned(),
+            hotkey_hide: "ctrl+alt+h".to_owned(),
             custom: None,
             pomodoro: Pomodoro::default(),
         }
