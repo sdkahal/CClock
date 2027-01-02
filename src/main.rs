@@ -80,14 +80,14 @@ fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
     ];
 
     let mut fonts = egui::FontDefinitions::default();
+    let defaults = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
     let mut loaded: Vec<String> = Vec::new();
-    let mut order: Vec<String> = Vec::new();
 
-    let mut try_load = |fonts: &mut egui::FontDefinitions,
-                        key: &str,
-                        cands: &[&str],
-                        loaded: &mut Vec<String>|
-     -> Option<String> {
+    let mut load = |key: &str, cands: &[&str], loaded: &mut Vec<String>| -> Option<String> {
         for path in cands {
             if let Ok(bytes) = std::fs::read(path) {
                 fonts
@@ -100,20 +100,31 @@ fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
         None
     };
 
-    if let Some(name) = try_load(&mut fonts, "cclock_bold", &BOLD_CANDIDATES, &mut loaded) {
-        order.push(name);
-    }
-    if let Some(name) = try_load(&mut fonts, "cclock_cjk", &CJK_CANDIDATES, &mut loaded) {
-        order.push(name);
-    }
+    let bold = load("cclock_bold", &BOLD_CANDIDATES, &mut loaded);
+    let cjk = load("cclock_cjk", &CJK_CANDIDATES, &mut loaded);
 
-    let family = fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default();
-    for (i, name) in order.into_iter().enumerate() {
-        family.insert(i, name);
+    // 默认字体族：粗体（数字） > 中文字体 > egui 自带
+    let mut prop = defaults.clone();
+    if let Some(name) = &cjk {
+        prop.insert(0, name.clone());
     }
+    if let Some(name) = &bold {
+        prop.insert(0, name.clone());
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Proportional, prop);
+
+    // 中文专用族：只有一个字体，保证中英文基线一致
+    let mut cjk_only = Vec::new();
+    if let Some(name) = &cjk {
+        cjk_only.push(name.clone());
+    }
+    cjk_only.extend(defaults.iter().cloned());
+    fonts.families.insert(
+        egui::FontFamily::Name(theme::CJK_FAMILY.into()),
+        cjk_only,
+    );
 
     ctx.set_fonts(fonts);
     loaded

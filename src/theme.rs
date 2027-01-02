@@ -107,3 +107,10 @@ pub mod rel {
     pub const BAR_H: f32 = 0.070;
     pub const ANALOG_R: f32 = 0.330;
 }
+
+/// 中文/日期专用字体族名：一行字里所有字符取自同一字体，基线才不会错位。
+pub const CJK_FAMILY: &str = "cclock_cjk_family";
+
+pub fn cjk_font(size: f32) -> eframe::egui::FontId {
+    eframe::egui::FontId::new(size, eframe::egui::FontFamily::Name(CJK_FAMILY.into()))
+}
