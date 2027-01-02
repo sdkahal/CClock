@@ -61,6 +61,34 @@ fn emit(cmd: usize) {
     }
 }
 
+
+/// 直接调系统接口隐藏/显示主窗口。
+/// 不用 egui 的 Visible 命令，因为窗口一旦隐藏，egui 就不跑界面逻辑了，
+/// 导致再也收不到“显示”这个指令。
+#[cfg(windows)]
+pub fn toggle_main_window() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_HIDE, SW_SHOW,
+    };
+    unsafe {
+        let title = wide("CClock");
+        let h = FindWindowW(std::ptr::null(), title.as_ptr());
+        if h as isize == 0 {
+            return;
+        }
+        let visible = IsWindowVisible(h) != 0;
+        if visible {
+            ShowWindow(h, SW_HIDE);
+        } else {
+            ShowWindow(h, SW_SHOW);
+            let _ = SetForegroundWindow(h);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn toggle_main_window() {}
+
 pub struct Tray {
     hwnd: isize,
     rx: Receiver<Action>,
@@ -150,7 +178,9 @@ unsafe fn show_menu(hwnd: *mut std::ffi::c_void) {
     let _ = PostMessageW(hwnd, WM_NULL, 0, 0);
     let _ = DestroyMenu(menu);
 
-    if cmd > 0 {
+    if cmd == CMD_SHOW as i32 {
+        toggle_main_window();
+    } else if cmd > 0 {
         emit(cmd as usize);
     }
 }
@@ -227,14 +257,14 @@ pub fn spawn(ctx: egui::Context) -> Tray {
             }
 
             let hinstance = GetModuleHandleW(std::ptr::null());
-            let class = wide("CClockTrayWindow");
+            let class = wide("CClockTrayWin32Class");
             let mut wc: WNDCLASSW = std::mem::zeroed();
             wc.lpfnWndProc = Some(wndproc);
             wc.hInstance = hinstance;
             wc.lpszClassName = class.as_ptr();
             RegisterClassW(&wc);
 
-            let title = wide("CClock");
+            let title = wide("CClockTrayWin32Title");
             let hwnd = CreateWindowExW(
                 0,
                 class.as_ptr(),

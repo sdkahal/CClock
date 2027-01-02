@@ -32,7 +32,6 @@ struct App {
     combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
     monitor: (i32, i32, i32, i32),
     applied_window_mode: bool,
-    hidden: bool,
     ticks: u32,
 }
 
@@ -60,7 +59,6 @@ impl App {
             combos,
             monitor,
             applied_window_mode,
-            hidden: false,
             ticks: 0,
         }
     }
@@ -92,9 +90,8 @@ impl App {
         self.pomo.start(cfg);
     }
 
-    fn toggle_visible(&mut self, ctx: &egui::Context) {
-        self.hidden = !self.hidden;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(!self.hidden));
+    fn toggle_visible(&mut self, _ctx: &egui::Context) {
+        tray::toggle_main_window();
     }
 
     fn apply_window_mode(&self, ctx: &egui::Context) {

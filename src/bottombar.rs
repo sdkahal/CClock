@@ -11,11 +11,6 @@ pub enum BarAction {
     Reset,
 }
 
-/// 半透明色，用于遮罩上的次按钮
-fn ghost(c: Color32, a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
-}
-
 /// 底部细长条：轮次圆点 + 剩余时间 + 进度条 + 开始/暂停
 pub fn show(
     ctx: &egui::Context,
@@ -178,14 +173,14 @@ pub fn alert(
         Align2::CENTER_CENTER,
         title,
         font_title,
-        pal.primary,
+        Color32::WHITE,
     );
     layer.text(
         pos2(cx, cy + short * 0.075),
         Align2::CENTER_CENTER,
         sub,
         font_sub,
-        pal.secondary,
+        Color32::from_rgb(0xC3, 0xC9, 0xD2),
     );
 
     // 两个按钮整体水平居中
@@ -213,7 +208,13 @@ pub fn alert(
                     pal.accent
                 };
                 p.rect_filled(r, bh * 0.5, bg);
-                p.text(r.center(), Align2::CENTER_CENTER, next_label, font.clone(), pal.bg);
+                p.text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    next_label,
+                    font.clone(),
+                    Color32::from_rgb(0x0A, 0x0C, 0x10),
+                );
                 if resp.clicked() {
                     out = Some(AlertAction::Next);
                 }
@@ -224,9 +225,9 @@ pub fn alert(
                 let p2 = ui.painter().clone();
                 let resp2 = ui.interact(r2, ui.id().with("alert_later"), Sense::click());
                 let fill = if resp2.hovered() {
-                    ghost(pal.secondary, 90)
+                    Color32::from_white_alpha(80)
                 } else {
-                    ghost(pal.secondary, 55)
+                    Color32::from_white_alpha(48)
                 };
                 p2.rect_filled(r2, bh * 0.5, fill);
                 p2.text(
@@ -234,7 +235,7 @@ pub fn alert(
                     Align2::CENTER_CENTER,
                     "稍后",
                     font,
-                    pal.primary,
+                    Color32::WHITE,
                 );
                 if resp2.clicked() {
                     out = Some(AlertAction::Later);
