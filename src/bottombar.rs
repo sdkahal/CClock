@@ -11,7 +11,7 @@ pub enum BarAction {
     Reset,
 }
 
-/// 底部细长条：轮次圆点 + 剩余时间 + 进度条 + 开始/暂停
+/// 底部两个胶囊：左边是轮次圆点，右边是“剩余时间 + 进度条 + 开始/暂停”
 pub fn show(
     ctx: &egui::Context,
     cfg: &Config,
@@ -25,36 +25,48 @@ pub fn show(
     let x = screen.center().x - w * 0.5;
     let y = screen.bottom() - h - short * 0.030;
 
+    // 左侧圆点胶囊宽度跟着轮次数量走
+    let n = cfg.pomodoro.long_every.max(1);
+    let dot_r = short * 0.009;
+    let dot_step = short * 0.030;
+    let pad_x = h * 0.55;
+    let dots_w = pad_x * 2.0 + dot_step * (n.saturating_sub(1)) as f32;
+    let gap = short * 0.018;
+    let main_w = (w - dots_w - gap).max(short * 0.30);
+
     let mut action = None;
 
     egui::Area::new(egui::Id::new("cclock_bar"))
         .fixed_pos(pos2(x, y))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let (whole, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
             let p = ui.painter().clone();
-            let cy = rect.center().y;
+            let cy = whole.center().y;
 
-            p.rect_filled(rect, h * 0.5, pal.outline);
+            let dots_rect = Rect::from_min_size(whole.min, vec2(dots_w, h));
+            let main_rect = Rect::from_min_size(
+                pos2(dots_rect.right() + gap, whole.top()),
+                vec2(main_w, h),
+            );
 
-            // 整条先登记（右键 = 重置），后登记的按钮在上层，点击不被抢
-            let bar_resp = ui.interact(rect, ui.id().with("bar"), Sense::click());
+            // 整条右键 = 重置本轮
+            let bar_resp = ui.interact(whole, ui.id().with("bar"), Sense::click());
             if bar_resp.secondary_clicked() {
                 action = Some(BarAction::Reset);
             }
 
-            let font = FontId::new(short * 0.030, FontFamily::Proportional);
+            // 两个独立的胶囊底
+            p.rect_filled(dots_rect, h * 0.5, pal.outline);
+            p.rect_filled(main_rect, h * 0.5, pal.outline);
 
-            // 左侧轮次圆点
-            let dot_r = short * 0.009;
-            let dot_step = short * 0.032;
-            let n = cfg.pomodoro.long_every.max(1);
+            // 轮次圆点
             let filled = if pomo.done_focus > 0 && pomo.done_focus % n == 0 {
                 n
             } else {
                 pomo.done_focus % n
             };
-            let mut dx = rect.left() + h * 0.55;
+            let mut dx = dots_rect.left() + pad_x;
             for i in 0..n {
                 let c = if i < filled { pal.accent } else { pal.secondary };
                 if i < filled {
@@ -65,16 +77,18 @@ pub fn show(
                 dx += dot_step;
             }
 
-            // 右侧按钮：上下留白与右边留白相同，且与条同心
+            let font = FontId::new(short * 0.030, FontFamily::Proportional);
+
+            // 右侧按钮：四周留白一致
             let pad = h * 0.17;
             let btn_h = h - pad * 2.0;
-            let btn_w = h * 1.55;
+            let btn_w = h * 1.45;
             let btn_rect = Rect::from_min_size(
-                pos2(rect.right() - pad - btn_w, rect.top() + pad),
+                pos2(main_rect.right() - pad - btn_w, main_rect.top() + pad),
                 vec2(btn_w, btn_h),
             );
 
-            // 剩余时间：紧跟圆点，左对齐；长度靠实测，不会碰到按钮
+            // 剩余时间：左对齐、宽度实测
             let label = match pomo.state {
                 State::Running | State::Paused => {
                     format!("{} {}", pomo.phase.label(), pomodoro::mmss(pomo.remaining()))
@@ -83,14 +97,14 @@ pub fn show(
                 State::Idle => format!("{} {}", pomo.phase.label(), pomodoro::mmss(pomo.total())),
             };
             let galley = p.layout_no_wrap(label, font.clone(), pal.primary);
-            let text_x = dx + h * 0.18;
+            let text_x = main_rect.left() + h * 0.45;
             let text_w = galley.size().x;
             let text_h = galley.size().y;
             p.galley(pos2(text_x, cy - text_h * 0.5), galley, pal.primary);
 
-            // 进度条：文字右边到按钮左边之间的空余
-            let bar_left = text_x + text_w + h * 0.18;
-            let bar_right = btn_rect.left() - h * 0.30;
+            // 进度条：文字右边到按钮左边
+            let bar_left = text_x + text_w + h * 0.35;
+            let bar_right = btn_rect.left() - h * 0.35;
             let bar_h = (short * 0.008).max(2.0);
             if bar_right - bar_left > short * 0.04 {
                 let bar_w = bar_right - bar_left;
@@ -106,7 +120,7 @@ pub fn show(
                 }
             }
 
-            // 按钮（自绘 + 手动命中）
+            // 按钮
             let btn_resp = ui.interact(btn_rect, ui.id().with("pp"), Sense::click());
             let bg = if btn_resp.hovered() {
                 pal.accent.gamma_multiply(1.15)

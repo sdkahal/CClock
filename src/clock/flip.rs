@@ -15,40 +15,52 @@ pub struct FlipState {
     cur_m: u32,
     prev_h: u32,
     prev_m: u32,
-    start: Option<f64>,
-    t: f32,
+    /// 时、分各自一套动画（分钟变时，小时不动）
+    start_h: Option<f64>,
+    start_m: Option<f64>,
+    t_h: f32,
+    t_m: f32,
+}
+
+fn advance(start: &mut Option<f64>, now_t: f64) -> f32 {
+    match start {
+        Some(s) => {
+            let v = ((now_t - *s) as f32 / FLIP_SECS as f32).clamp(0.0, 1.0);
+            if v >= 1.0 {
+                *start = None;
+            }
+            v
+        }
+        None => 1.0,
+    }
 }
 
 impl FlipState {
     pub fn new() -> Self {
         Self {
-            t: 1.0,
+            t_h: 1.0,
+            t_m: 1.0,
             ..Default::default()
         }
     }
 
     pub fn tick(&mut self, h: u32, m: u32, now_t: f64) {
-        if self.cur_h != h || self.cur_m != m {
-            self.prev_h = self.cur_h;
+        if self.cur_m != m {
             self.prev_m = self.cur_m;
-            self.cur_h = h;
             self.cur_m = m;
-            self.start = Some(now_t);
+            self.start_m = Some(now_t);
         }
-        self.t = match self.start {
-            Some(s) => {
-                let v = ((now_t - s) as f32 / FLIP_SECS as f32).clamp(0.0, 1.0);
-                if v >= 1.0 {
-                    self.start = None;
-                }
-                v
-            }
-            None => 1.0,
-        };
+        if self.cur_h != h {
+            self.prev_h = self.cur_h;
+            self.cur_h = h;
+            self.start_h = Some(now_t);
+        }
+        self.t_m = advance(&mut self.start_m, now_t);
+        self.t_h = advance(&mut self.start_h, now_t);
     }
 
     pub fn animating(&self) -> bool {
-        self.start.is_some()
+        self.start_h.is_some() || self.start_m.is_some()
     }
 }
 
@@ -79,8 +91,12 @@ pub fn draw(c: &Ctx) {
     let min_now = format!("{:02}", c.flip.cur_m);
     let min_prev = format!("{:02}", c.flip.prev_m);
 
-    draw_card(c, hour_rect, &hour_now, &hour_prev, radius, font_size, &pal);
-    draw_card(c, min_rect, &min_now, &min_prev, radius, font_size, &pal);
+    draw_card(
+        c, hour_rect, &hour_now, &hour_prev, radius, font_size, &pal, c.flip.t_h,
+    );
+    draw_card(
+        c, min_rect, &min_now, &min_prev, radius, font_size, &pal, c.flip.t_m,
+    );
 
     // 中间的冒号
     let dot = short * 0.011;
@@ -159,11 +175,12 @@ fn draw_card(
     radius: f32,
     font_size: f32,
     pal: &Palette,
+    raw_t: f32,
 ) {
     let p = c.painter;
     let short = c.short;
     // 缓出：开头快、结尾慢，看起来像被重力撑着落下来
-    let raw = c.flip.t;
+    let raw = raw_t;
     let t = if raw < 1.0 {
         1.0 - (1.0 - raw) * (1.0 - raw)
     } else {
