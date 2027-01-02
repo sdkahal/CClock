@@ -28,6 +28,7 @@ pub fn settings_window(
     cfg: &mut Config,
     page: &mut usize,
     capturing: &mut Option<usize>,
+    monitors: &[platform::MonitorInfo],
 ) {
     let mut is_open = *open;
     egui::Window::new("设置")
@@ -46,7 +47,7 @@ pub fn settings_window(
             });
             ui.separator();
             match *page {
-                0 => page_clock(ui, cfg),
+                0 => page_clock(ui, cfg, monitors),
                 1 => page_pomodoro(ui, cfg),
                 2 => page_theme(ui, cfg),
                 3 => page_hotkey(ui, cfg, capturing),
@@ -62,7 +63,7 @@ pub fn settings_window(
     *open = is_open;
 }
 
-fn page_clock(ui: &mut egui::Ui, cfg: &mut Config) {
+fn page_clock(ui: &mut egui::Ui, cfg: &mut Config, monitors: &[platform::MonitorInfo]) {
     egui::ComboBox::from_label("表盘")
         .selected_text(dial_label(&cfg.dial))
         .show_ui(ui, |ui| {
@@ -100,8 +101,39 @@ fn page_clock(ui: &mut egui::Ui, cfg: &mut Config) {
     ui.checkbox(&mut cfg.burn_in_shift, "防烧屏（每 5 分钟轻微平移 2 像素）");
     ui.checkbox(&mut cfg.window_mode, "窗口模式（不铺满副屏，可拖动）");
     ui.separator();
-    ui.label(format!("当前显示器：{}", cfg.monitor));
-    ui.label("想换屏就把 CClock.toml 里的 monitor 改掉（或删掉让它自动选副屏）");
+    let label = monitors
+        .iter()
+        .find(|m| m.name.eq_ignore_ascii_case(&cfg.monitor))
+        .map(|m| {
+            format!(
+                "{} · {}×{}{}",
+                m.name,
+                m.width,
+                m.height,
+                if m.primary { " · 主屏" } else { "" }
+            )
+        })
+        .unwrap_or_else(|| format!("{}（未找到）", cfg.monitor));
+    egui::ComboBox::from_label("显示器")
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            for m in monitors {
+                let text = format!(
+                    "{} · {}×{}{}",
+                    m.name,
+                    m.width,
+                    m.height,
+                    if m.primary { " · 主屏" } else { "" }
+                );
+                if ui
+                    .selectable_label(m.name.eq_ignore_ascii_case(&cfg.monitor), text)
+                    .clicked()
+                {
+                    cfg.monitor = m.name.clone();
+                }
+            }
+        });
+    ui.label("选完立即把窗口搬过去，不用重启；只拔了一头会落到有画面的那块");
 }
 
 fn page_pomodoro(ui: &mut egui::Ui, cfg: &mut Config) {

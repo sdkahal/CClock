@@ -31,6 +31,8 @@ struct App {
     hk_rx: Option<mpsc::Receiver<hotkey::Event>>,
     combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
     monitor: (i32, i32, i32, i32),
+    monitors: Vec<platform::MonitorInfo>,
+    applied_monitor: String,
     applied_window_mode: bool,
     ticks: u32,
     prev_state: State,
@@ -47,6 +49,7 @@ impl App {
         hk_rx: mpsc::Receiver<hotkey::Event>,
         combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
         monitor: (i32, i32, i32, i32),
+        monitors: Vec<platform::MonitorInfo>,
     ) -> Self {
         let mut pomo = pomodoro::Pomodoro::new(&cfg.pomodoro);
         let mut hint: Option<String> = None;
@@ -67,6 +70,7 @@ impl App {
             }
         }
         let applied_window_mode = cfg.window_mode;
+        let applied_monitor = cfg.monitor.clone();
         let prev_state = pomo.state;
         let prev_phase = pomo.phase;
         Self {
@@ -81,6 +85,8 @@ impl App {
             hk_rx: Some(hk_rx),
             combos,
             monitor,
+            monitors,
+            applied_monitor,
             applied_window_mode,
             ticks: 0,
             prev_state,
@@ -244,6 +250,21 @@ impl eframe::App for App {
             }
         }
 
+        // 设置里换了显示器：立即把窗口搬过去
+        if self.cfg.monitor != self.applied_monitor {
+            self.applied_monitor = self.cfg.monitor.clone();
+            let rect = self
+                .monitors
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case(&self.cfg.monitor))
+                .map(|m| (m.x, m.y, m.width, m.height));
+            if let Some(r) = rect {
+                self.monitor = r;
+                self.apply_window_mode(ctx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+
         // 窗口模式切换
         if self.cfg.window_mode != self.applied_window_mode {
             self.applied_window_mode = self.cfg.window_mode;
@@ -380,10 +401,17 @@ impl eframe::App for App {
                 bottombar::alert(ctx, &pal, short, &title, &sub, &next_label, alpha)
             {
                 match act {
-                    bottombar::AlertAction::Next => self.accept_next(),
-                    bottombar::AlertAction::Later => {
-                        self.pomo.dismiss(&self.cfg.pomodoro);
+                    bottombar::AlertAction::Next => {
                         audio::stop();
+                        self.accept_next();
+                    }
+                    bottombar::AlertAction::Later => {
+                        audio::stop();
+                        self.pomo.snooze(&self.cfg.pomodoro, 5);
+                    }
+                    bottombar::AlertAction::Dismiss => {
+                        audio::stop();
+                        self.pomo.dismiss(&self.cfg.pomodoro);
                     }
                 }
             }
@@ -396,6 +424,7 @@ impl eframe::App for App {
                 &mut self.cfg,
                 &mut self.settings_page,
                 &mut self.capturing,
+                &self.monitors,
             );
         }
 
@@ -611,6 +640,7 @@ fn main() -> eframe::Result<()> {
                 hk_rx,
                 combos,
                 monitor,
+                monitors.clone(),
             )))
         }),
     )

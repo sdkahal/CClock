@@ -94,7 +94,14 @@ pub fn show(
                     format!("{} {}", pomo.phase.label(), pomodoro::mmss(pomo.remaining()))
                 }
                 State::Alerting => "已结束".to_owned(),
-                State::Idle => format!("{} {}", pomo.phase.label(), pomodoro::mmss(pomo.total())),
+                State::Idle => match pomo.snooze_left() {
+                    Some(d) => format!("稍后 {}", pomodoro::mmss(d)),
+                    None => format!(
+                        "{} {}",
+                        pomo.phase.label(),
+                        pomodoro::mmss(pomo.total())
+                    ),
+                },
             };
             let galley = p.layout_no_wrap(label, font.clone(), pal.primary);
             let text_x = main_rect.left() + h * 0.45;
@@ -151,7 +158,10 @@ pub fn show(
 
 pub enum AlertAction {
     Next,
+    /// 稍后几分钟再提醒
     Later,
+    /// 直接关掉（点空白处 / Esc），不再提醒
+    Dismiss,
 }
 
 /// 提醒遮罩：盖在时钟上（只盖副屏），按钮在最上层
@@ -200,13 +210,25 @@ pub fn alert(
     // 两个按钮整体水平居中
     let bh = short * 0.075;
     let bw_next = short * 0.21;
-    let bw_later = short * 0.13;
+    let bw_later = short * 0.185;
     let gap = short * 0.025;
     let total = bw_next + gap + bw_later;
     let left = cx - total * 0.5;
     let top = cy + short * 0.135;
 
     let mut out = None;
+
+    // 点遮罩空白处也关掉。这一层比按钮低，所以点按钮不会误触
+    egui::Area::new(egui::Id::new("cclock_alert_blank"))
+        .fixed_pos(screen.min)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            if resp.clicked() {
+                out = Some(AlertAction::Dismiss);
+            }
+        });
+
     egui::Area::new(egui::Id::new("cclock_alert_btns"))
         .fixed_pos(pos2(left, top))
         .order(egui::Order::Tooltip)
@@ -247,7 +269,7 @@ pub fn alert(
                 p2.text(
                     r2.center(),
                     Align2::CENTER_CENTER,
-                    "稍后",
+                    "稍后 5 分钟",
                     font,
                     Color32::WHITE,
                 );
@@ -256,6 +278,10 @@ pub fn alert(
                 }
             });
         });
+
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        out = Some(AlertAction::Dismiss);
+    }
 
     let _ = layer;
     out

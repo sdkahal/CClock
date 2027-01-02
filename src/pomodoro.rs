@@ -56,6 +56,9 @@ pub struct Pomodoro {
     /// 刚结束的那一段是哪种
     pub ended: Option<Phase>,
     pub alert_at: Option<SystemTime>,
+    /// “稍后”定下的再次提醒时刻与对应的已结束阶段
+    snooze_until: Option<SystemTime>,
+    snooze_phase: Option<Phase>,
 }
 
 impl Pomodoro {
@@ -69,7 +72,15 @@ impl Pomodoro {
             total: Duration::from_secs(cfg.focus_min as u64 * 60),
             ended: None,
             alert_at: None,
+            snooze_until: None,
+            snooze_phase: None,
         }
+    }
+
+    /// “稍后”还剩多久
+    pub fn snooze_left(&self) -> Option<Duration> {
+        self.snooze_until
+            .map(|t| t.duration_since(SystemTime::now()).unwrap_or(Duration::ZERO))
     }
 
     pub fn total(&self) -> Duration {
@@ -93,6 +104,8 @@ impl Pomodoro {
         self.state = State::Running;
         self.ended = None;
         self.alert_at = None;
+        self.snooze_until = None;
+        self.snooze_phase = None;
     }
 
     pub fn pause(&mut self) {
@@ -131,6 +144,20 @@ impl Pomodoro {
 
     /// 每帧调用。某一段刚走完时返回那一段。
     pub fn tick(&mut self) -> Option<Phase> {
+        // 待机中且“稍后”到期：重新弹提醒
+        if self.state == State::Idle {
+            if let (Some(at), Some(ph)) = (self.snooze_until, self.snooze_phase) {
+                if SystemTime::now() >= at {
+                    self.snooze_until = None;
+                    self.snooze_phase = None;
+                    self.ended = Some(ph);
+                    self.state = State::Alerting;
+                    self.alert_at = Some(SystemTime::now());
+                    return Some(ph);
+                }
+            }
+            return None;
+        }
         if self.state != State::Running {
             return None;
         }
@@ -171,11 +198,22 @@ impl Pomodoro {
         }
         self.phase = next;
         self.state = State::Idle;
+        self.snooze_until = None;
+        self.snooze_phase = None;
         self.total = Self::phase_total(cfg, next);
         self.paused_left = self.total;
         self.end_at = None;
         self.alert_at = None;
         self.ended = None;
+    }
+
+    /// 稍后几分钟再提醒：先按下一段待机，到点重新弹同一个提醒
+    pub fn snooze(&mut self, cfg: &Cfg, minutes: u32) {
+        let ended = self.ended.or(Some(self.phase));
+        self.dismiss(cfg);
+        self.snooze_phase = ended;
+        self.snooze_until =
+            Some(SystemTime::now() + Duration::from_secs(minutes.max(1) as u64 * 60));
     }
 
     /// 提醒态：先不开始，回到待机
@@ -250,6 +288,8 @@ impl Pomodoro {
         self.done_focus = 0;
         self.phase = Phase::Focus;
         self.state = State::Idle;
+        self.snooze_until = None;
+        self.snooze_phase = None;
         self.total = Self::phase_total(cfg, Phase::Focus);
         self.paused_left = self.total;
         self.end_at = None;
