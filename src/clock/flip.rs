@@ -2,24 +2,19 @@ use super::{date_text, Ctx};
 use crate::theme::{self, rel, Palette};
 use chrono::Timelike;
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Rect, Stroke,
+    self, pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Rect,
 };
 use std::sync::Arc;
 
 const FLIP_SECS: f64 = 0.45;
 
-/// 翻页钟的运行时状态：记住当前值、上一个值、动画进度。
-#[derive(Default)]
+/// 六个独立数字卡：时十/时个/分十/分个/秒十/秒个。
+/// 每位自己一套动画，所以只有真的变了的那位才翻。
 pub struct FlipState {
-    cur_h: u32,
-    cur_m: u32,
-    prev_h: u32,
-    prev_m: u32,
-    /// 时、分各自一套动画（分钟变时，小时不动）
-    start_h: Option<f64>,
-    start_m: Option<f64>,
-    t_h: f32,
-    t_m: f32,
+    digits: [u8; 6],
+    prev: [u8; 6],
+    start: [Option<f64>; 6],
+    t: [f32; 6],
 }
 
 fn advance(start: &mut Option<f64>, now_t: f64) -> f32 {
@@ -38,29 +33,34 @@ fn advance(start: &mut Option<f64>, now_t: f64) -> f32 {
 impl FlipState {
     pub fn new() -> Self {
         Self {
-            t_h: 1.0,
-            t_m: 1.0,
-            ..Default::default()
+            digits: [0; 6],
+            prev: [0; 6],
+            start: [None; 6],
+            t: [1.0; 6],
         }
     }
 
-    pub fn tick(&mut self, h: u32, m: u32, now_t: f64) {
-        if self.cur_m != m {
-            self.prev_m = self.cur_m;
-            self.cur_m = m;
-            self.start_m = Some(now_t);
+    pub fn tick(&mut self, h: u32, m: u32, s: u32, now_t: f64) {
+        let want = [
+            ((h / 10) % 10) as u8,
+            (h % 10) as u8,
+            (m / 10) as u8,
+            (m % 10) as u8,
+            (s / 10) as u8,
+            (s % 10) as u8,
+        ];
+        for i in 0..6 {
+            if self.digits[i] != want[i] {
+                self.prev[i] = self.digits[i];
+                self.digits[i] = want[i];
+                self.start[i] = Some(now_t);
+            }
+            self.t[i] = advance(&mut self.start[i], now_t);
         }
-        if self.cur_h != h {
-            self.prev_h = self.cur_h;
-            self.cur_h = h;
-            self.start_h = Some(now_t);
-        }
-        self.t_m = advance(&mut self.start_m, now_t);
-        self.t_h = advance(&mut self.start_h, now_t);
     }
 
     pub fn animating(&self) -> bool {
-        self.start_h.is_some() || self.start_m.is_some()
+        self.start.iter().any(|s| s.is_some())
     }
 }
 
@@ -70,57 +70,67 @@ pub fn draw(c: &Ctx) {
     let short = c.short;
     let scale = theme::scale(short);
 
-    let card_w = short * 0.385;
-    let card_h = short * 0.40;
-    let gap = short * 0.05;
-    let total = card_w * 2.0 + gap;
-    let cx = c.rect.center().x;
-    let cy = c.rect.center().y - short * 0.045;
-    let left = cx - total * 0.5;
+    let card_w = short * 0.175;
+    let card_h = short * 0.400;
+    let sec_w = short * 0.115;
+    let sec_h = short * 0.280;
+    let pair_gap = short * 0.022;
+    let group_gap = short * 0.055;
     let radius = (c.cfg.corner_radius * scale).max(0.0);
-    let font_size = card_h * 0.66;
 
-    let hour_rect = Rect::from_min_size(pos2(left, cy - card_h * 0.5), vec2(card_w, card_h));
-    let min_rect = Rect::from_min_size(
-        pos2(left + card_w + gap, cy - card_h * 0.5),
-        vec2(card_w, card_h),
-    );
+    let group_w = card_w * 2.0 + pair_gap;
+    let sec_group_w = sec_w * 2.0 + pair_gap * 0.75;
+    let total = group_w * 2.0 + group_gap * 2.0 + sec_group_w;
 
-    let hour_now = format!("{:02}", c.flip.cur_h);
-    let hour_prev = format!("{:02}", c.flip.prev_h);
-    let min_now = format!("{:02}", c.flip.cur_m);
-    let min_prev = format!("{:02}", c.flip.prev_m);
+    let cy = c.rect.center().y - short * 0.045;
+    let mut x = c.rect.center().x - total * 0.5;
 
-    draw_card(
-        c, hour_rect, &hour_now, &hour_prev, radius, font_size, &pal, c.flip.t_h,
-    );
-    draw_card(
-        c, min_rect, &min_now, &min_prev, radius, font_size, &pal, c.flip.t_m,
-    );
+    // 时
+    let mut rects: [Rect; 6] = [Rect::NOTHING; 6];
+    let hour_left = x;
+    rects[0] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
+    x += card_w + pair_gap;
+    rects[1] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
+    x += card_w + group_gap;
 
-    // 中间的冒号
-    let dot = short * 0.011;
-    let colon_x = left + card_w + gap * 0.5;
-    p.circle_filled(pos2(colon_x, cy - card_h * 0.14), dot, pal.accent);
-    p.circle_filled(pos2(colon_x, cy + card_h * 0.14), dot, pal.accent);
+    // 分
+    rects[2] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
+    x += card_w + pair_gap;
+    rects[3] = Rect::from_min_size(pos2(x, cy - card_h * 0.5), vec2(card_w, card_h));
+    x += card_w + group_gap;
 
-    // 秒：放在分钟卡片右下角
-    if c.cfg.show_seconds {
-        let pad = short * 0.024;
-        let font_sec = FontId::new(short * 0.042, FontFamily::Proportional);
-        p.text(
-            pos2(min_rect.right() - pad, min_rect.bottom() - pad),
-            Align2::RIGHT_BOTTOM,
-            format!("{:02}", c.now.second()),
-            font_sec,
-            pal.secondary,
+    // 秒
+    rects[4] = Rect::from_min_size(pos2(x, cy - sec_h * 0.5), vec2(sec_w, sec_h));
+    x += sec_w + pair_gap * 0.75;
+    rects[5] = Rect::from_min_size(pos2(x, cy - sec_h * 0.5), vec2(sec_w, sec_h));
+
+    for i in 0..6 {
+        let font_size = (if i >= 4 { sec_h } else { card_h }) * 0.66;
+        draw_card(
+            c,
+            rects[i],
+            c.flip.digits[i],
+            c.flip.prev[i],
+            c.flip.t[i],
+            radius,
+            font_size,
+            &pal,
         );
     }
+
+    // 两个冒号
+    let dot = short * 0.011;
+    let after_hour = hour_left + group_w + group_gap * 0.5;
+    p.circle_filled(pos2(after_hour, cy - card_h * 0.14), dot, pal.accent);
+    p.circle_filled(pos2(after_hour, cy + card_h * 0.14), dot, pal.accent);
+    let after_min = after_hour + group_gap * 0.5 + group_w + group_gap * 0.5;
+    p.circle_filled(pos2(after_min, cy - card_h * 0.12), dot * 0.85, pal.accent);
+    p.circle_filled(pos2(after_min, cy + card_h * 0.12), dot * 0.85, pal.accent);
 
     let below = cy + card_h * 0.5 + short * 0.075;
     if c.cfg.show_date {
         p.text(
-            pos2(cx, below),
+            pos2(c.rect.center().x, below),
             Align2::CENTER_CENTER,
             date_text(&c.now),
             theme::cjk_font(short * rel::DATE),
@@ -130,8 +140,6 @@ pub fn draw(c: &Ctx) {
 }
 
 /// 把一段文字以“沿铰链线纵向压缩”的方式画出来。
-/// 做法：先让 egui 把字形转成三角形网格，再把顶点 Y 往铰链线拉近——
-/// 这比逐帧重新排版不同字号的文字快很多，而且笔画是真正的压扁而不是“又小一号”。
 #[allow(clippy::too_many_arguments)]
 fn paint_text(
     ctx: &egui::Context,
@@ -170,34 +178,38 @@ fn paint_text(
 fn draw_card(
     c: &Ctx,
     rect: Rect,
-    cur: &str,
-    prev: &str,
+    cur: u8,
+    prev: u8,
+    raw_t: f32,
     radius: f32,
     font_size: f32,
     pal: &Palette,
-    raw_t: f32,
 ) {
     let p = c.painter;
     let short = c.short;
-    // 缓出：开头快、结尾慢，看起来像被重力撑着落下来
-    let raw = raw_t;
-    let t = if raw < 1.0 {
-        1.0 - (1.0 - raw) * (1.0 - raw)
+
+    // 缓出：开头快、结尾慢
+    let t = if raw_t < 1.0 {
+        1.0 - (1.0 - raw_t) * (1.0 - raw_t)
     } else {
         1.0
     };
 
-    // 阴影 + 卡身
-    draw_shadow(p, rect, radius, c.cfg.shadow, short);
-    p.rect_filled(rect, radius, pal.outline);
-
     let hinge = rect.center().y;
-    let top_half = Rect::from_min_max(rect.min, pos2(rect.right(), hinge));
-    let bot_half = Rect::from_min_max(pos2(rect.left(), hinge), rect.max);
+    // 上下两半分开画，中间留一道缝
+    let seam = (short * 0.007).max(2.0) * 0.5;
+    let top_r = Rect::from_min_max(rect.min, pos2(rect.right(), hinge - seam));
+    let bot_r = Rect::from_min_max(pos2(rect.left(), hinge + seam), rect.max);
+
+    draw_shadow(p, rect, radius, c.cfg.shadow, short);
+    p.rect_filled(top_r, radius, pal.outline);
+    p.rect_filled(bot_r, radius, pal.outline);
 
     let font = FontId::new(font_size, FontFamily::Proportional);
-    let g_cur = p.layout_no_wrap(cur.to_owned(), font.clone(), pal.primary);
-    let g_prev = p.layout_no_wrap(prev.to_owned(), font.clone(), pal.primary);
+    let cur_s = cur.to_string();
+    let prev_s = prev.to_string();
+    let g_cur = p.layout_no_wrap(cur_s, font.clone(), pal.primary);
+    let g_prev = p.layout_no_wrap(prev_s, font.clone(), pal.primary);
     let pos_cur = pos2(
         rect.center().x - g_cur.size().x * 0.5,
         rect.center().y - g_cur.size().y * 0.5,
@@ -207,72 +219,46 @@ fn draw_card(
         rect.center().y - g_prev.size().y * 0.5,
     );
 
-    let animating = t < 1.0;
+    let animating = raw_t < 1.0;
 
-    // 上半卡：翻牌一开始就是新数字，被下落的旧卡盖住
+    // 上半：新数字
     paint_text(
-        c.ctx,
-        p,
-        g_cur.clone(),
-        pos_cur,
-        pal.primary,
-        top_half,
-        hinge,
-        1.0,
+        c.ctx, p, g_cur.clone(), pos_cur, pal.primary, top_r, hinge, 1.0,
     );
 
-    // 下半卡：前一半时间还是旧数字，后一半才换成新数字
-    if animating && t < 0.5 {
+    // 下半：前半段旧数字，后半段新数字
+    if animating && raw_t < 0.5 {
         paint_text(
-            c.ctx, p, g_prev.clone(), pos_prev, pal.primary, bot_half, hinge, 1.0,
+            c.ctx, p, g_prev.clone(), pos_prev, pal.primary, bot_r, hinge, 1.0,
         );
     } else {
         paint_text(
-            c.ctx,
-            p,
-            g_cur.clone(),
-            pos_cur,
-            pal.primary,
-            bot_half,
-            hinge,
-            1.0,
+            c.ctx, p, g_cur.clone(), pos_cur, pal.primary, bot_r, hinge, 1.0,
         );
     }
 
-    // 翻动中的那张卡
+    // 翻动中的卡
     if animating {
         let (s, clip, galley, gpos, flap) = if t < 0.5 {
             let s = 1.0 - t / 0.5;
             let flap = Rect::from_min_max(
-                pos2(rect.left(), hinge - rect.height() * 0.5 * s),
-                pos2(rect.right(), hinge),
+                pos2(rect.left(), hinge - seam - (hinge - seam - top_r.top()) * s),
+                pos2(rect.right(), hinge - seam),
             );
-            (s, top_half, g_prev.clone(), pos_prev, flap)
+            (s, top_r, g_prev.clone(), pos_prev, flap)
         } else {
             let s = (t - 0.5) / 0.5;
             let flap = Rect::from_min_max(
-                pos2(rect.left(), hinge),
-                pos2(rect.right(), hinge + rect.height() * 0.5 * s),
+                pos2(rect.left(), hinge + seam),
+                pos2(rect.right(), hinge + seam + (bot_r.bottom() - hinge - seam) * s),
             );
-            (s, bot_half, g_cur.clone(), pos_cur, flap)
+            (s, bot_r, g_cur.clone(), pos_cur, flap)
         };
 
         paint_text(c.ctx, p, galley, gpos, pal.primary, clip, hinge, s);
-
-        // 越接近铰链越暗，模拟背光
         let a = (25.0 + 95.0 * (1.0 - s)) as u8;
         p.rect_filled(flap, 0.0, Color32::from_black_alpha(a));
     }
-
-    // 中缝
-    let w = (short * 0.0035).max(1.0);
-    p.line_segment(
-        [
-            pos2(rect.left() + short * 0.004, hinge),
-            pos2(rect.right() - short * 0.004, hinge),
-        ],
-        Stroke::new(w, pal.bg),
-    );
 }
 
 /// 卡片投影。

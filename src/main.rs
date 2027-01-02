@@ -254,7 +254,7 @@ impl eframe::App for App {
             }
         };
         let t_now = ctx.input(|i| i.time);
-        self.flip.tick(disp_hour, now.minute(), t_now);
+        self.flip.tick(disp_hour, now.minute(), now.second(), t_now);
 
         clock::draw(&clock::Ctx {
             ctx,
