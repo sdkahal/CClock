@@ -1,7 +1,10 @@
 use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT, TRUE};
 use windows_sys::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW, MONITORINFOF_PRIMARY,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
+
+/// winuser.h 里的 MONITORINFOF_PRIMARY
+const MONITORINFOF_PRIMARY: u32 = 0x0000_0001;
 
 #[derive(Debug, Clone)]
 pub struct MonitorInfo {

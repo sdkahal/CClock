@@ -1,6 +1,6 @@
 use super::{date_text, Ctx};
 use crate::theme::rel;
-use chrono::{Timelike};
+use chrono::Timelike;
 use eframe::egui::{pos2, Align2, FontFamily, FontId, Stroke};
 
 pub fn draw(c: &Ctx) {

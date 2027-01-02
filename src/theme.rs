@@ -1,5 +1,6 @@
 use eframe::egui::Color32;
 
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub bg: Color32,
     pub primary: Color32,
