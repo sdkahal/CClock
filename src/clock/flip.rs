@@ -1,14 +1,33 @@
 use super::{date_text, Ctx};
 use crate::theme::{self, rel, Palette};
-use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Rect,
-};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Rect};
 use std::sync::Arc;
 
-const FLIP_SECS: f64 = 0.45;
+/// 两种翻牌动效，对应参考视频 1 和 2。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// 视频 1：短促快翻，一次成型，边缘压扁是线性的。
+    Quick,
+    /// 视频 2：慢一些，上片落下 + 下片展开，压扁带透视收缩，且分多段明暗。
+    Smooth,
+}
 
-/// 六个独立数字卡：时十/时个/分十/分个/秒十/秒个。
-/// 每位自己一套动画，所以只有真的变了的那位才翻。
+pub fn mode_of(id: &str) -> Mode {
+    if id == "smooth" {
+        Mode::Smooth
+    } else {
+        Mode::Quick
+    }
+}
+
+pub fn duration(mode: Mode) -> f64 {
+    match mode {
+        Mode::Quick => 0.26,
+        Mode::Smooth => 0.55,
+    }
+}
+
+/// 时 / 分 / 秒各一张卡，卡里两位数字各自独立翻。
 pub struct FlipState {
     digits: [u8; 6],
     prev: [u8; 6],
@@ -16,10 +35,10 @@ pub struct FlipState {
     t: [f32; 6],
 }
 
-fn advance(start: &mut Option<f64>, now_t: f64) -> f32 {
+fn advance(start: &mut Option<f64>, now_t: f64, dur: f64) -> f32 {
     match start {
         Some(s) => {
-            let v = ((now_t - *s) as f32 / FLIP_SECS as f32).clamp(0.0, 1.0);
+            let v = (((now_t - *s) / dur).clamp(0.0, 1.0)) as f32;
             if v >= 1.0 {
                 *start = None;
             }
@@ -39,7 +58,7 @@ impl FlipState {
         }
     }
 
-    pub fn tick(&mut self, h: u32, m: u32, s: u32, now_t: f64) {
+    pub fn tick(&mut self, h: u32, m: u32, s: u32, now_t: f64, dur: f64) {
         let want = [
             ((h / 10) % 10) as u8,
             (h % 10) as u8,
@@ -54,7 +73,7 @@ impl FlipState {
                 self.digits[i] = want[i];
                 self.start[i] = Some(now_t);
             }
-            self.t[i] = advance(&mut self.start[i], now_t);
+            self.t[i] = advance(&mut self.start[i], now_t, dur);
         }
     }
 
@@ -68,8 +87,9 @@ pub fn draw(c: &Ctx) {
     let pal = c.pal;
     let short = c.short;
     let scale = theme::scale(short);
+    let mode = mode_of(&c.cfg.flip_mode);
 
-    // 三张卡：时、分、秒。每张卡里放两位数字，这两位之间不留缝。
+    // 三张卡：时、分、秒。每张卡里两位数字之间不留缝。
     let card_h = short * 0.400;
     let card_w = short * 0.319;
     let cell_w = card_w * 0.5;
@@ -90,18 +110,14 @@ pub fn draw(c: &Ctx) {
             Rect::from_min_size(pos2(card.left() + cell_w, card.top()), vec2(cell_w, card_h)),
         ];
         let digits = [
-            (
-                c.flip.digits[g * 2],
-                c.flip.prev[g * 2],
-                c.flip.t[g * 2],
-            ),
+            (c.flip.digits[g * 2], c.flip.prev[g * 2], c.flip.t[g * 2]),
             (
                 c.flip.digits[g * 2 + 1],
                 c.flip.prev[g * 2 + 1],
                 c.flip.t[g * 2 + 1],
             ),
         ];
-        draw_card(c, card, cells, digits, radius, font_size, &pal);
+        draw_card(c, card, cells, digits, radius, font_size, &pal, mode);
 
         x += card_w;
         if g < 2 {
@@ -129,7 +145,8 @@ pub fn draw(c: &Ctx) {
     }
 }
 
-/// 把一段文字以“沿铰链线纵向压缩”的方式画出来。
+/// 把文字沿铰链线纵向压扁。
+/// persp > 1 时做非线性压缩（离铰链越近压得越狠），用来模拟透视。
 #[allow(clippy::too_many_arguments)]
 fn paint_text(
     ctx: &egui::Context,
@@ -140,11 +157,13 @@ fn paint_text(
     clip: Rect,
     hinge: f32,
     scale: f32,
+    persp: f32,
+    half: f32,
 ) {
     if scale <= 0.02 {
         return;
     }
-    if (scale - 1.0).abs() < 0.002 {
+    if (scale - 1.0).abs() < 0.002 && persp <= 1.001 {
         painter.with_clip_rect(clip).galley(pos, galley, color);
         return;
     }
@@ -158,14 +177,22 @@ fn paint_text(
     for prim in prims {
         if let egui::epaint::Primitive::Mesh(mut mesh) = prim.primitive {
             for v in &mut mesh.vertices {
-                v.pos.y = hinge + (v.pos.y - hinge) * scale;
+                let dy = v.pos.y - hinge;
+                let ad = dy.abs();
+                let nd = if persp <= 1.001 || half <= 0.5 {
+                    ad * scale
+                } else {
+                    half * (ad / half).powf(persp) * scale
+                };
+                v.pos.y = hinge + dy.signum() * nd;
             }
             painter.add(egui::Shape::Mesh(Arc::new(mesh)));
         }
     }
 }
 
-/// 一张卡：上半板 + 下半板，中间一道中缝；里面两位数字各自独立翻。
+/// 一张卡：上下两块板，中缝两侧是直角，只有卡片最外侧四角是圆角。
+#[allow(clippy::too_many_arguments)]
 fn draw_card(
     c: &Ctx,
     card: Rect,
@@ -174,17 +201,16 @@ fn draw_card(
     radius: f32,
     font_size: f32,
     pal: &Palette,
+    mode: Mode,
 ) {
     let p = c.painter;
     let short = c.short;
 
     let hinge = card.center().y;
-    // 上下两块板之间的中缝（约 8 像素，按短边比例缩放）
     let seam = short * 0.005;
     let top_r = Rect::from_min_max(card.min, pos2(card.right(), hinge - seam));
     let bot_r = Rect::from_min_max(pos2(card.left(), hinge + seam), card.max);
 
-    // 圆角只留在卡片最外侧的四个角；中缝两侧是直角
     let r = radius.clamp(0.0, 255.0) as u8;
     draw_shadow(p, card, radius, c.cfg.shadow, short);
     p.rect_filled(
@@ -210,12 +236,11 @@ fn draw_card(
 
     for (cell, digit) in cells.iter().zip(digits.iter()) {
         draw_digit(
-            c, card, *cell, digit.0, digit.1, digit.2, hinge, seam, font_size, pal,
+            c, card, *cell, digit.0, digit.1, digit.2, hinge, seam, font_size, pal, mode, r,
         );
     }
 }
 
-/// 单个数字：只在这位数字自己的格子里翻动。
 #[allow(clippy::too_many_arguments)]
 fn draw_digit(
     c: &Ctx,
@@ -228,15 +253,11 @@ fn draw_digit(
     seam: f32,
     font_size: f32,
     pal: &Palette,
+    mode: Mode,
+    r: u8,
 ) {
     let p = c.painter;
-
-    // 缓出：开头快、结尾慢
-    let t = if raw_t < 1.0 {
-        1.0 - (1.0 - raw_t) * (1.0 - raw_t)
-    } else {
-        1.0
-    };
+    let animating = raw_t < 1.0;
 
     let font = FontId::new(font_size, FontFamily::Proportional);
     let g_cur = p.layout_no_wrap(cur.to_string(), font.clone(), pal.primary);
@@ -258,10 +279,18 @@ fn draw_digit(
         pos2(cell.left(), hinge + seam),
         pos2(cell.right(), card.bottom()),
     );
+    let top_h = (hinge - seam - card.top()).max(1.0);
+    let bot_h = (card.bottom() - hinge - seam).max(1.0);
+    let persp = match mode {
+        Mode::Quick => 1.0,
+        Mode::Smooth => 1.45,
+    };
 
-    let animating = raw_t < 1.0;
+    let phase_a = raw_t < 0.5;
+    let pa = (raw_t / 0.5).clamp(0.0, 1.0);
+    let pb = ((raw_t - 0.5) / 0.5).clamp(0.0, 1.0);
 
-    // 上半板：新数字
+    // 上半：新数字打底；翻动中的上片盖在它上面
     paint_text(
         c.ctx,
         p,
@@ -271,10 +300,12 @@ fn draw_digit(
         clip_top,
         hinge - seam,
         1.0,
+        1.0,
+        top_h,
     );
 
-    // 下半板：前半段还是旧数字，后半段换新
-    if animating && raw_t < 0.5 {
+    // 下半：前半段仍是旧数字，后半段从缝里展开新数字
+    if animating && phase_a {
         paint_text(
             c.ctx,
             p,
@@ -284,42 +315,99 @@ fn draw_digit(
             clip_bot,
             hinge + seam,
             1.0,
+            1.0,
+            bot_h,
         );
+    }
+
+    if !animating {
+        return;
+    }
+
+    if phase_a {
+        // 上片向中缝落下
+        let s = match mode {
+            Mode::Quick => (1.0 - pa).powi(2),
+            Mode::Smooth => (1.0 - pa).powf(1.5),
+        };
+        if s > 0.01 {
+            let pivot = hinge - seam;
+            let outer = pivot - top_h * s;
+            let flap = Rect::from_min_max(pos2(cell.left(), outer), pos2(cell.right(), pivot));
+            let fr = (r as f32 * s).clamp(0.0, 255.0) as u8;
+            p.rect_filled(
+                flap,
+                egui::CornerRadius {
+                    nw: fr,
+                    ne: fr,
+                    sw: 0,
+                    se: 0,
+                },
+                pal.outline,
+            );
+            paint_text(
+                c.ctx,
+                p,
+                g_prev.clone(),
+                pos_prev,
+                pal.primary,
+                flap,
+                pivot,
+                s,
+                persp,
+                top_h,
+            );
+            shade(p, flap, true, s, mode);
+        }
     } else {
+        // 下半换成新数字，从中缝向下展开
+        let s = match mode {
+            Mode::Quick => 1.0 - (1.0 - pb).powi(2),
+            Mode::Smooth => 1.0 - (1.0 - pb).powf(1.6),
+        };
+        let pivot = hinge + seam;
+        let outer = pivot + bot_h * s;
+        let flap = Rect::from_min_max(pos2(cell.left(), pivot), pos2(cell.right(), outer));
         paint_text(
             c.ctx,
             p,
             g_cur.clone(),
             pos_cur,
             pal.primary,
-            clip_bot,
-            hinge + seam,
-            1.0,
+            flap,
+            pivot,
+            s,
+            persp,
+            bot_h,
         );
+        shade(p, flap, false, s, mode);
     }
+}
 
-    if animating {
-        let (s, clip, galley, gpos, pivot, flap) = if t < 0.5 {
-            let s = 1.0 - t / 0.5;
-            let pivot = hinge - seam;
-            let flap = Rect::from_min_max(
-                pos2(cell.left(), pivot - (pivot - card.top()) * s),
-                pos2(cell.right(), pivot),
-            );
-            (s, clip_top, g_prev, pos_prev, pivot, flap)
-        } else {
-            let s = (t - 0.5) / 0.5;
-            let pivot = hinge + seam;
-            let flap = Rect::from_min_max(
-                pos2(cell.left(), pivot),
-                pos2(cell.right(), pivot + (card.bottom() - pivot) * s),
-            );
-            (s, clip_bot, g_cur, pos_cur, pivot, flap)
-        };
-
-        paint_text(c.ctx, p, galley, gpos, pal.primary, clip, pivot, s);
-        let a = (25.0 + 95.0 * (1.0 - s)) as u8;
-        p.rect_filled(flap, 0.0, Color32::from_black_alpha(a));
+/// 翻动片上的明暗。越靠近中缝越暗，看起来是背光。
+/// 模式一叠一层，模式二切成多条横带，更接近视频里的渐变。
+fn shade(p: &Painter, flap: Rect, upper: bool, s: f32, mode: Mode) {
+    let near_hinge = 1.0 - s;
+    match mode {
+        Mode::Quick => {
+            let a = (20.0 + 105.0 * near_hinge) as u8;
+            p.rect_filled(flap, 0.0, Color32::from_black_alpha(a));
+        }
+        Mode::Smooth => {
+            let bands = 7;
+            let h = flap.height() / bands as f32;
+            for i in 0..bands {
+                let t = (i as f32 + 0.5) / bands as f32;
+                // t 是从外侧到中缝的比例
+                let near = if upper { t } else { 1.0 - t };
+                let a = (12.0 + 150.0 * near * (0.35 + 0.65 * near_hinge)) as u8;
+                let band = Rect::from_min_size(
+                    pos2(flap.left(), flap.top() + i as f32 * h),
+                    vec2(flap.width(), h + 0.5),
+                );
+                p.rect_filled(band, 0.0, Color32::from_black_alpha(a));
+            }
+        }
     }
 }
 

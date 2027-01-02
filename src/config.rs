@@ -44,6 +44,8 @@ pub struct Config {
     pub theme: String,
     /// 表盘: digital / analog / flip
     pub dial: String,
+    /// 翻页动画：quick（视频 1 快翻）/ smooth（视频 2 慢翻带透视）
+    pub flip_mode: String,
     pub hour24: bool,
     pub show_seconds: bool,
     pub show_date: bool,
@@ -75,6 +77,7 @@ impl Default for Config {
         Self {
             theme: "midnight".to_owned(),
             dial: "digital".to_owned(),
+            flip_mode: "quick".to_owned(),
             hour24: true,
             show_seconds: true,
             show_date: true,

@@ -72,6 +72,25 @@ fn page_clock(ui: &mut egui::Ui, cfg: &mut Config) {
                 }
             }
         });
+    if cfg.dial == "flip" {
+        let label = if cfg.flip_mode == "smooth" {
+            "模式二：慢翻（带透视）"
+        } else {
+            "模式一：快翻"
+        };
+        egui::ComboBox::from_label("翻页动画")
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                for (id, name) in [
+                    ("quick", "模式一：快翻"),
+                    ("smooth", "模式二：慢翻（带透视）"),
+                ] {
+                    if ui.selectable_label(cfg.flip_mode == id, name).clicked() {
+                        cfg.flip_mode = id.to_owned();
+                    }
+                }
+            });
+    }
     ui.separator();
     ui.horizontal(|ui| {
         ui.checkbox(&mut cfg.hour24, "24 小时制");
