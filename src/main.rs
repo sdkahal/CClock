@@ -4,6 +4,7 @@ mod clock;
 mod config;
 mod platform;
 mod theme;
+mod ui;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -14,23 +15,65 @@ use eframe::egui;
 struct App {
     cfg: config::Config,
     cfg_path: PathBuf,
+    flip: clock::flip::FlipState,
+    open_settings: bool,
 }
 
 impl App {
     fn new(cfg: config::Config, cfg_path: PathBuf) -> Self {
-        Self { cfg, cfg_path }
+        Self {
+            cfg,
+            cfg_path,
+            flip: clock::flip::FlipState::new(),
+            open_settings: false,
+        }
+    }
+
+    fn cycle_dial(&mut self) {
+        self.cfg.dial = match self.cfg.dial.as_str() {
+            "digital" => "analog".to_owned(),
+            "analog" => "flip".to_owned(),
+            _ => "digital".to_owned(),
+        };
     }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let pal = theme::ThemeKind::from_id(&self.cfg.theme).palette();
+        let before = self.cfg.clone();
+
+        // 快捷键：F1 开关设置面板，F2 循环切表盘
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            self.open_settings = !self.open_settings;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::F2)) {
+            self.cycle_dial();
+        }
+        if !self.open_settings && ctx.input(|i| i.pointer.secondary_clicked()) {
+            self.open_settings = true;
+        }
+
+        let now = Local::now();
+        let pal = theme::resolve(&self.cfg);
         let rect = ctx.screen_rect();
         let painter = ctx.layer_painter(egui::LayerId::background());
         painter.rect_filled(rect, egui::CornerRadius::ZERO, pal.bg);
 
-        let now = Local::now();
+        let disp_hour = if self.cfg.hour24 {
+            now.hour()
+        } else {
+            let h = now.hour() % 12;
+            if h == 0 {
+                12
+            } else {
+                h
+            }
+        };
+        let t_now = ctx.input(|i| i.time);
+        self.flip.tick(disp_hour, now.minute(), t_now);
+
         let short = rect.width().min(rect.height());
+        let sub_ms = (now.nanosecond() / 1_000_000) as u64;
         clock::draw(&clock::Ctx {
             painter: &painter,
             rect,
@@ -38,13 +81,23 @@ impl eframe::App for App {
             pal,
             cfg: &self.cfg,
             now,
+            flip: &self.flip,
         });
 
-        // 只在秒变化时重绘，静止时 CPU 接近 0
-        let sub_ms = (now.nanosecond() / 1_000_000) as u64;
-        ctx.request_repaint_after(Duration::from_millis(1000 - sub_ms + 10));
+        if self.open_settings {
+            ui::settings_window(ctx, &mut self.open_settings, &mut self.cfg);
+        }
 
-        let _ = &self.cfg_path;
+        if self.cfg != before {
+            self.cfg.save(&self.cfg_path);
+        }
+
+        // 翻牌动画期间连帧重绘，平时只在秒变时画一次
+        if self.flip.animating() {
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(1000 - sub_ms + 10));
+        }
     }
 }
 
@@ -65,8 +118,6 @@ fn log(msg: &str) {
     }
 }
 
-/// 从系统字体里找一个粗体（数字用）和一个中文字体（日期用）。
-/// 两张表都按优先级排，找到第一个能读的就停；都找不到就用 egui 自带字体。
 fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
     const BOLD_CANDIDATES: [&str; 3] = [
         "C:/Windows/Fonts/seguibl.ttf",
@@ -121,10 +172,9 @@ fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
         cjk_only.push(name.clone());
     }
     cjk_only.extend(defaults.iter().cloned());
-    fonts.families.insert(
-        egui::FontFamily::Name(theme::CJK_FAMILY.into()),
-        cjk_only,
-    );
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(theme::CJK_FAMILY.into()), cjk_only);
 
     ctx.set_fonts(fonts);
     loaded

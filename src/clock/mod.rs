@@ -1,5 +1,6 @@
 pub mod analog;
 pub mod digital;
+pub mod flip;
 
 use crate::{config::Config, theme};
 use chrono::{DateTime, Datelike, Local, Weekday};
@@ -13,11 +14,13 @@ pub struct Ctx<'a> {
     pub pal: theme::Palette,
     pub cfg: &'a Config,
     pub now: DateTime<Local>,
+    pub flip: &'a flip::FlipState,
 }
 
 pub fn draw(c: &Ctx) {
     match c.cfg.dial.as_str() {
         "analog" => analog::draw(c),
+        "flip" => flip::draw(c),
         _ => digital::draw(c),
     }
 }

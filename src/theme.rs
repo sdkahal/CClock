@@ -1,4 +1,12 @@
-use eframe::egui::Color32;
+use crate::config::Config;
+use eframe::egui::{Color32, FontFamily, FontId};
+
+/// 尺寸比例的基准短边（1280x800 那块屏）
+pub const BASE_SHORT: f32 = 800.0;
+
+pub fn scale(short: f32) -> f32 {
+    short / BASE_SHORT
+}
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -98,7 +106,45 @@ impl ThemeKind {
     }
 }
 
-/// 尺寸全部按「屏幕短边」的比例算，基准 1280x800，换屏自动等比缩放。
+pub fn parse_hex(s: &str) -> Option<Color32> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some(Color32::from_rgb(r, g, b))
+}
+
+pub fn to_hex(c: Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
+/// 预设色 + 用户改过的覆盖色
+pub fn resolve(cfg: &Config) -> Palette {
+    let mut pal = ThemeKind::from_id(&cfg.theme).palette();
+    if let Some(c) = &cfg.custom {
+        if let Some(v) = c.bg.as_deref().and_then(parse_hex) {
+            pal.bg = v;
+        }
+        if let Some(v) = c.primary.as_deref().and_then(parse_hex) {
+            pal.primary = v;
+        }
+        if let Some(v) = c.secondary.as_deref().and_then(parse_hex) {
+            pal.secondary = v;
+        }
+        if let Some(v) = c.accent.as_deref().and_then(parse_hex) {
+            pal.accent = v;
+        }
+        if let Some(v) = c.outline.as_deref().and_then(parse_hex) {
+            pal.outline = v;
+        }
+    }
+    pal
+}
+
+/// 尺寸比例：基准 1280x800
 pub mod rel {
     pub const MAIN_TIME: f32 = 0.270; // 216 / 800
     pub const DATE: f32 = 0.050; // 40 / 800
@@ -111,6 +157,6 @@ pub mod rel {
 /// 中文/日期专用字体族名：一行字里所有字符取自同一字体，基线才不会错位。
 pub const CJK_FAMILY: &str = "cclock_cjk_family";
 
-pub fn cjk_font(size: f32) -> eframe::egui::FontId {
-    eframe::egui::FontId::new(size, eframe::egui::FontFamily::Name(CJK_FAMILY.into()))
+pub fn cjk_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(CJK_FAMILY.into()))
 }

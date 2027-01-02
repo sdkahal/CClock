@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pomodoro {
     pub focus_min: u32,
@@ -21,18 +21,40 @@ impl Default for Pomodoro {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// 用户手改过的颜色，存成 "#RRGGBB"，缺省则用主题预设。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomColors {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// 主题 id: midnight / minimal / amber / celadon / cyber
     pub theme: String,
-    /// 表盘: digital / analog
+    /// 表盘: digital / analog / flip
     pub dial: String,
     pub hour24: bool,
     pub show_seconds: bool,
     pub show_date: bool,
     /// 显示器设备名，空字符串表示自动挑非主屏
     pub monitor: String,
+    /// 圆角大小，以 1280x800 为基准的像素值
+    pub corner_radius: f32,
+    /// 阴影强度 0..1
+    pub shadow: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<CustomColors>,
     pub pomodoro: Pomodoro,
 }
 
@@ -45,6 +67,9 @@ impl Default for Config {
             show_seconds: true,
             show_date: true,
             monitor: String::new(),
+            corner_radius: 14.0,
+            shadow: 0.30,
+            custom: None,
             pomodoro: Pomodoro::default(),
         }
     }
