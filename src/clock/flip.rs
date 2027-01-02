@@ -257,7 +257,6 @@ fn draw_digit(
     r: u8,
 ) {
     let p = c.painter;
-    let animating = raw_t < 1.0;
 
     let font = FontId::new(font_size, FontFamily::Proportional);
     let g_cur = p.layout_no_wrap(cur.to_string(), font.clone(), pal.primary);
@@ -286,26 +285,38 @@ fn draw_digit(
         Mode::Smooth => 1.45,
     };
 
-    let phase_a = raw_t < 0.5;
-    let pa = (raw_t / 0.5).clamp(0.0, 1.0);
-    let pb = ((raw_t - 0.5) / 0.5).clamp(0.0, 1.0);
+    // 静止：上下两半都画当前数字（上一版这里就漏了，导致下半一直是空的）
+    if raw_t >= 1.0 {
+        paint_text(
+            c.ctx,
+            p,
+            g_cur.clone(),
+            pos_cur,
+            pal.primary,
+            clip_top,
+            hinge - seam,
+            1.0,
+            1.0,
+            top_h,
+        );
+        paint_text(
+            c.ctx,
+            p,
+            g_cur,
+            pos_cur,
+            pal.primary,
+            clip_bot,
+            hinge + seam,
+            1.0,
+            1.0,
+            bot_h,
+        );
+        return;
+    }
 
-    // 上半：新数字打底；翻动中的上片盖在它上面
-    paint_text(
-        c.ctx,
-        p,
-        g_cur.clone(),
-        pos_cur,
-        pal.primary,
-        clip_top,
-        hinge - seam,
-        1.0,
-        1.0,
-        top_h,
-    );
-
-    // 下半：前半段仍是旧数字，后半段从缝里展开新数字
-    if animating && phase_a {
+    if raw_t < 0.5 {
+        // 前半段：上半只有下落的旧片，背后不显示新数字；下半保持旧数字
+        let pa = (raw_t / 0.5).clamp(0.0, 1.0);
         paint_text(
             c.ctx,
             p,
@@ -318,14 +329,7 @@ fn draw_digit(
             1.0,
             bot_h,
         );
-    }
 
-    if !animating {
-        return;
-    }
-
-    if phase_a {
-        // 上片向中缝落下
         let s = match mode {
             Mode::Quick => (1.0 - pa).powi(2),
             Mode::Smooth => (1.0 - pa).powf(1.5),
@@ -348,7 +352,7 @@ fn draw_digit(
             paint_text(
                 c.ctx,
                 p,
-                g_prev.clone(),
+                g_prev,
                 pos_prev,
                 pal.primary,
                 flap,
@@ -360,7 +364,21 @@ fn draw_digit(
             shade(p, flap, true, s, mode);
         }
     } else {
-        // 下半换成新数字，从中缝向下展开
+        // 后半段：上半新数字一次性出现（不再滑动露出），下半从中缝往下展开
+        let pb = ((raw_t - 0.5) / 0.5).clamp(0.0, 1.0);
+        paint_text(
+            c.ctx,
+            p,
+            g_cur.clone(),
+            pos_cur,
+            pal.primary,
+            clip_top,
+            hinge - seam,
+            1.0,
+            1.0,
+            top_h,
+        );
+
         let s = match mode {
             Mode::Quick => 1.0 - (1.0 - pb).powi(2),
             Mode::Smooth => 1.0 - (1.0 - pb).powf(1.6),
@@ -371,7 +389,7 @@ fn draw_digit(
         paint_text(
             c.ctx,
             p,
-            g_cur.clone(),
+            g_cur,
             pos_cur,
             pal.primary,
             flap,
