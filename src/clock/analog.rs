@@ -1,7 +1,7 @@
-use super::{date_text, Ctx};
-use crate::theme::{self, rel};
+use super::{date_block_height, draw_date_block, Ctx};
+use crate::theme::rel;
 use chrono::Timelike;
-use eframe::egui::{pos2, Align2, Stroke, Vec2};
+use eframe::egui::{pos2, Stroke, Vec2};
 use std::f32::consts::TAU;
 
 pub fn draw(c: &Ctx) {
@@ -43,13 +43,9 @@ pub fn draw(c: &Ctx) {
     p.circle_filled(center, short * 0.006, pal.accent);
 
     if c.cfg.show_date {
-        let font_date = theme::cjk_font(short * rel::DATE * 0.82);
-        p.text(
-            pos2(c.rect.center().x, center.y - radius - short * 0.055),
-            Align2::CENTER_CENTER,
-            date_text(dt),
-            font_date,
-            pal.secondary,
-        );
+        let date_font = short * rel::DATE * 0.80;
+        let block_h = date_block_height(date_font);
+        let top = (center.y - radius - short * 0.020 - block_h).max(short * 0.010);
+        draw_date_block(c, c.rect.center().x, top, date_font);
     }
 }

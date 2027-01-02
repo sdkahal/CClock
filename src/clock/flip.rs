@@ -1,18 +1,38 @@
-use super::{date_text, Ctx};
+use super::{draw_date_block, Ctx};
 use crate::theme::{self, rel, Palette};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke};
+use eframe::egui::{
+    self, pos2, vec2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke,
+};
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
-/// 一次翻页的总时长（秒）。上片落下与下片展开共用同一条时间轴。
+/// 一次翻页的总时长（秒）
 const FLIP_SECS: f64 = 0.60;
 
-/// 时 / 分 / 秒各一张卡，卡里两位数字各自独立翻。
+/// 时 / 分 / 秒各一张卡。
+/// 两种翻法：
+/// - digit：卡里两位数字各自一块翻片，只翻真的变了的那位
+/// - group：两位数字共用一整块翻片，这一组只要有一位变了就整块翻
 pub struct FlipState {
     digits: [u8; 6],
     prev: [u8; 6],
     start: [Option<f64>; 6],
     t: [f32; 6],
+    gstart: [Option<f64>; 3],
+    gt: [f32; 3],
+}
+
+fn advance(start: &mut Option<f64>, now_t: f64) -> f32 {
+    match start {
+        Some(s) => {
+            let v = (((now_t - *s) / FLIP_SECS).clamp(0.0, 1.0)) as f32;
+            if v >= 1.0 {
+                *start = None;
+            }
+            v
+        }
+        None => 1.0,
+    }
 }
 
 impl FlipState {
@@ -22,6 +42,8 @@ impl FlipState {
             prev: [0; 6],
             start: [None; 6],
             t: [1.0; 6],
+            gstart: [None; 3],
+            gt: [1.0; 3],
         }
     }
 
@@ -34,27 +56,26 @@ impl FlipState {
             (s / 10) as u8,
             (s % 10) as u8,
         ];
+        let mut group_changed = [false; 3];
         for i in 0..6 {
             if self.digits[i] != want[i] {
                 self.prev[i] = self.digits[i];
                 self.digits[i] = want[i];
                 self.start[i] = Some(now_t);
+                group_changed[i / 2] = true;
             }
-            self.t[i] = match self.start[i] {
-                Some(s) => {
-                    let v = (((now_t - s) / FLIP_SECS).clamp(0.0, 1.0)) as f32;
-                    if v >= 1.0 {
-                        self.start[i] = None;
-                    }
-                    v
-                }
-                None => 1.0,
-            };
+            self.t[i] = advance(&mut self.start[i], now_t);
+        }
+        for g in 0..3 {
+            if group_changed[g] {
+                self.gstart[g] = Some(now_t);
+            }
+            self.gt[g] = advance(&mut self.gstart[g], now_t);
         }
     }
 
     pub fn animating(&self) -> bool {
-        self.start.iter().any(|s| s.is_some())
+        self.start.iter().any(|s| s.is_some()) || self.gstart.iter().any(|s| s.is_some())
     }
 }
 
@@ -84,8 +105,8 @@ pub fn draw(c: &Ctx) {
     let pal = c.pal;
     let short = c.short;
     let scale = theme::scale(short);
+    let group = c.cfg.flip_grain == "group";
 
-    // 三张卡：时、分、秒。每张卡里放两位数字，这两位之间不留缝。
     let card_h = short * 0.400;
     let card_w = short * 0.319;
     let cell_w = card_w * 0.5;
@@ -113,7 +134,7 @@ pub fn draw(c: &Ctx) {
                 c.flip.t[g * 2 + 1],
             ),
         ];
-        draw_card(c, card, cells, digits, radius, font_size, &pal);
+        draw_card(c, card, cells, digits, c.flip.gt[g], group, radius, font_size, &pal);
 
         x += card_w;
         if g < 2 {
@@ -128,24 +149,26 @@ pub fn draw(c: &Ctx) {
         p.circle_filled(pos2(cx, cy + card_h * 0.14), dot, pal.accent);
     }
 
-    let below = cy + card_h * 0.5 + short * 0.075;
     if c.cfg.show_date {
-        p.text(
-            pos2(c.rect.center().x, below),
-            Align2::CENTER_CENTER,
-            date_text(&c.now),
-            theme::cjk_font(short * rel::DATE),
-            pal.secondary,
+        let date_font = short * rel::DATE;
+        draw_date_block(
+            c,
+            c.rect.center().x,
+            cy + card_h * 0.5 + short * 0.045,
+            date_font,
         );
     }
 }
 
-/// 一张卡：一整块圆角卡体 + 中间一道缝，卡里两位数字各自翻。
+/// 一张卡：一整块圆角卡体 + 最上层一道中缝。
+#[allow(clippy::too_many_arguments)]
 fn draw_card(
     c: &Ctx,
     card: Rect,
     cells: [Rect; 2],
     digits: [(u8, u8, f32); 2],
+    gt: f32,
+    group: bool,
     radius: f32,
     font_size: f32,
     pal: &Palette,
@@ -153,24 +176,202 @@ fn draw_card(
     let p = c.painter;
     let hinge = card.center().y;
     let seam = (c.short * 0.005).max(2.0);
+    let top_pivot = hinge - seam;
+    let bot_pivot = hinge + seam;
+    let persp = (c.short * 1.8).max(200.0);
 
     draw_shadow(p, card, radius, c.cfg.shadow, c.short);
     p.rect_filled(card, radius, pal.outline);
 
-    for (cell, digit) in cells.iter().zip(digits.iter()) {
-        draw_digit(c, card, *cell, digit.0, digit.1, digit.2, radius, font_size, pal);
+    let font = FontId::new(font_size, FontFamily::Proportional);
+
+    if group {
+        let build = |which: usize| -> Vec<(Arc<egui::Galley>, Pos2)> {
+            cells
+                .iter()
+                .zip(digits.iter())
+                .map(|(cell, d)| {
+                    let v = if which == 0 { d.0 } else { d.1 };
+                    let g = p.layout_no_wrap(v.to_string(), font.clone(), pal.primary);
+                    let pos = pos2(
+                        cell.center().x - g.size().x * 0.5,
+                        card.center().y - g.size().y * 0.5,
+                    );
+                    (g, pos)
+                })
+                .collect()
+        };
+        let cur = build(0);
+        let prev = build(1);
+        let top_clip = Rect::from_min_max(card.min, pos2(card.right(), top_pivot));
+        let bot_clip = Rect::from_min_max(pos2(card.left(), bot_pivot), card.max);
+
+        for (g, pos) in &cur {
+            p.with_clip_rect(top_clip).galley(*pos, g.clone(), pal.primary);
+        }
+        let done = gt >= 1.0;
+        let bottom = if done { &cur } else { &prev };
+        for (g, pos) in bottom {
+            p.with_clip_rect(bot_clip).galley(*pos, g.clone(), pal.primary);
+        }
+
+        if !done {
+            let a = ease(0.32, 0.04, 0.36, 1.0, gt) * PI;
+            if a < FRAC_PI_2 {
+                let height = top_pivot - card.top();
+                draw_plate(
+                    c,
+                    card,
+                    card.left(),
+                    card.right(),
+                    top_pivot,
+                    height,
+                    true,
+                    a.cos(),
+                    a.sin(),
+                    persp,
+                    &prev,
+                    radius,
+                    pal,
+                    0.42 * (a / FRAC_PI_2),
+                );
+            } else {
+                let b = PI - a;
+                let height = card.bottom() - bot_pivot;
+                draw_plate(
+                    c,
+                    card,
+                    card.left(),
+                    card.right(),
+                    bot_pivot,
+                    height,
+                    false,
+                    b.cos(),
+                    b.sin(),
+                    persp,
+                    &cur,
+                    radius,
+                    pal,
+                    0.42 * (b / FRAC_PI_2),
+                );
+            }
+        }
+    } else {
+        for (cell, d) in cells.iter().zip(digits.iter()) {
+            draw_digit(
+                c, card, *cell, d.0, d.1, d.2, top_pivot, bot_pivot, persp, radius, font_size, pal,
+            );
+        }
     }
 
     // 中缝画在最上层，翻片转到哪里都盖不住
     p.rect_filled(
-        Rect::from_min_max(pos2(card.left(), hinge - seam), pos2(card.right(), hinge + seam)),
+        Rect::from_min_max(
+            pos2(card.left(), hinge - seam),
+            pos2(card.right(), hinge + seam),
+        ),
         0.0,
         pal.bg,
     );
 }
 
-/// 绕水平铰链的透视投影：
-/// 离铰链越远，转动时朝观察者抬得越高，用透视除法把它缩回去。
+/// 单个数字：只在这位数字自己的格子里翻。
+#[allow(clippy::too_many_arguments)]
+fn draw_digit(
+    c: &Ctx,
+    card: Rect,
+    cell: Rect,
+    cur: u8,
+    prev: u8,
+    t: f32,
+    top_pivot: f32,
+    bot_pivot: f32,
+    persp: f32,
+    radius: f32,
+    font_size: f32,
+    pal: &Palette,
+) {
+    let p = c.painter;
+    let font = FontId::new(font_size, FontFamily::Proportional);
+    let g_cur = p.layout_no_wrap(cur.to_string(), font.clone(), pal.primary);
+    let g_prev = p.layout_no_wrap(prev.to_string(), font, pal.primary);
+    let pos_cur = pos2(
+        cell.center().x - g_cur.size().x * 0.5,
+        card.center().y - g_cur.size().y * 0.5,
+    );
+    let pos_prev = pos2(
+        cell.center().x - g_prev.size().x * 0.5,
+        card.center().y - g_prev.size().y * 0.5,
+    );
+
+    let top_clip = Rect::from_min_max(
+        pos2(cell.left(), card.top()),
+        pos2(cell.right(), top_pivot),
+    );
+    let bot_clip = Rect::from_min_max(
+        pos2(cell.left(), bot_pivot),
+        pos2(cell.right(), card.bottom()),
+    );
+
+    p.with_clip_rect(top_clip)
+        .galley(pos_cur, g_cur.clone(), pal.primary);
+
+    let done = t >= 1.0;
+    let (bg_g, bg_pos) = if done {
+        (g_cur.clone(), pos_cur)
+    } else {
+        (g_prev.clone(), pos_prev)
+    };
+    p.with_clip_rect(bot_clip).galley(bg_pos, bg_g, pal.primary);
+
+    if done {
+        return;
+    }
+
+    let a = ease(0.32, 0.04, 0.36, 1.0, t) * PI;
+    if a < FRAC_PI_2 {
+        let height = top_pivot - card.top();
+        let items = vec![(g_prev, pos_prev)];
+        draw_plate(
+            c,
+            card,
+            cell.left(),
+            cell.right(),
+            top_pivot,
+            height,
+            true,
+            a.cos(),
+            a.sin(),
+            persp,
+            &items,
+            radius,
+            pal,
+            0.42 * (a / FRAC_PI_2),
+        );
+    } else {
+        let b = PI - a;
+        let height = card.bottom() - bot_pivot;
+        let items = vec![(g_cur, pos_cur)];
+        draw_plate(
+            c,
+            card,
+            cell.left(),
+            cell.right(),
+            bot_pivot,
+            height,
+            false,
+            b.cos(),
+            b.sin(),
+            persp,
+            &items,
+            radius,
+            pal,
+            0.42 * (b / FRAC_PI_2),
+        );
+    }
+}
+
+/// 绕水平铰链的透视投影：离铰链越远，转动时朝观察者抬得越高，用透视除法缩回去。
 fn proj_point(x: f32, y: f32, pivot: f32, cx: f32, persp: f32, cos_a: f32, sin_a: f32) -> Pos2 {
     let u = y - pivot;
     let z = u.abs() * sin_a;
@@ -186,7 +387,7 @@ fn arc(out: &mut Vec<Pos2>, cx: f32, cy: f32, r: f32, a0: f32, a1: f32) {
     }
 }
 
-/// 翻片的轮廓：只有外侧两个角是圆的，靠铰链的一边是直角。
+/// 翻片轮廓：只有外侧两个角是圆的，靠铰链的一边是直角。
 fn plate_poly(left: f32, right: f32, pivot: f32, height: f32, r: f32, upward: bool) -> Vec<Pos2> {
     let mut out: Vec<Pos2> = Vec::with_capacity(24);
     let rr = r.clamp(0.0, (height * 0.45).min((right - left) * 0.45));
@@ -209,133 +410,33 @@ fn plate_poly(left: f32, right: f32, pivot: f32, height: f32, r: f32, upward: bo
     out
 }
 
-fn draw_digit(
-    c: &Ctx,
-    card: Rect,
-    cell: Rect,
-    cur: u8,
-    prev: u8,
-    t: f32,
-    radius: f32,
-    font_size: f32,
-    pal: &Palette,
-) {
-    let p = c.painter;
-    let hinge = card.center().y;
-    let seam = (c.short * 0.005).max(2.0);
-    let top_pivot = hinge - seam;
-    let bot_pivot = hinge + seam;
-    let cx = cell.center().x;
-    let persp = (c.short * 1.8).max(200.0);
-
-    let font = FontId::new(font_size, FontFamily::Proportional);
-    let g_cur = p.layout_no_wrap(cur.to_string(), font.clone(), pal.primary);
-    let g_prev = p.layout_no_wrap(prev.to_string(), font, pal.primary);
-    let pos_cur = pos2(
-        cx - g_cur.size().x * 0.5,
-        card.center().y - g_cur.size().y * 0.5,
-    );
-    let pos_prev = pos2(
-        cx - g_prev.size().x * 0.5,
-        card.center().y - g_prev.size().y * 0.5,
-    );
-
-    // 静态上半：永远是新数字（翻片正面向下转时把它逐步露出来）
-    p.with_clip_rect(Rect::from_min_max(
-        pos2(cell.left(), card.top()),
-        pos2(cell.right(), top_pivot),
-    ))
-    .galley(pos_cur, g_cur.clone(), pal.primary);
-
-    // 静态下半：翻动中还是旧数字，翻完换新数字
-    let done = t >= 1.0;
-    let (bot_g, bot_pos) = if done {
-        (g_cur.clone(), pos_cur)
-    } else {
-        (g_prev.clone(), pos_prev)
-    };
-    p.with_clip_rect(Rect::from_min_max(
-        pos2(cell.left(), bot_pivot),
-        pos2(cell.right(), card.bottom()),
-    ))
-    .galley(bot_pos, bot_g, pal.primary);
-
-    if done {
-        return;
-    }
-
-    let a = ease(0.32, 0.04, 0.36, 1.0, t) * PI;
-    if a < FRAC_PI_2 {
-        // 正面：旧数字的上半，绕上铰链往下转
-        let height = top_pivot - card.top();
-        let shade = 0.42 * (a / FRAC_PI_2);
-        draw_flap(
-            c,
-            card,
-            cell,
-            top_pivot,
-            height,
-            true,
-            a.cos(),
-            a.sin(),
-            persp,
-            g_prev,
-            pos_prev,
-            radius,
-            pal,
-            shade,
-        );
-    } else {
-        // 背面：新数字的下半，绕下铰链往下展开
-        let b = PI - a;
-        let height = card.bottom() - bot_pivot;
-        let shade = 0.42 * (b / FRAC_PI_2);
-        draw_flap(
-            c,
-            card,
-            cell,
-            bot_pivot,
-            height,
-            false,
-            b.cos(),
-            b.sin(),
-            persp,
-            g_cur,
-            pos_cur,
-            radius,
-            pal,
-            shade,
-        );
-    }
-}
-
+/// 画一块翻片：板身 + 板上的数字 + 渐变明暗。
 #[allow(clippy::too_many_arguments)]
-fn draw_flap(
+fn draw_plate(
     c: &Ctx,
     card: Rect,
-    cell: Rect,
+    left: f32,
+    right: f32,
     pivot: f32,
     height: f32,
     upward: bool,
     cos_a: f32,
     sin_a: f32,
     persp: f32,
-    galley: Arc<egui::Galley>,
-    gpos: Pos2,
+    items: &[(Arc<egui::Galley>, Pos2)],
     radius: f32,
     pal: &Palette,
     shade: f32,
 ) {
     let p = c.painter;
-    let cx = cell.center().x;
-
-    // 侧立成一条线时不用画
     if height * cos_a < 0.6 {
         return;
     }
 
+    let cx = (left + right) * 0.5;
     let outer = if upward { pivot - height } else { pivot + height };
-    let local = plate_poly(cell.left(), cell.right(), pivot, height, radius, upward);
+
+    let local = plate_poly(left, right, pivot, height, radius, upward);
     let poly: Vec<Pos2> = local
         .iter()
         .map(|q| proj_point(q.x, q.y, pivot, cx, persp, cos_a, sin_a))
@@ -346,23 +447,14 @@ fn draw_flap(
     if clip.width() <= 0.5 || clip.height() <= 0.5 {
         return;
     }
+
     let fp = p.with_clip_rect(clip);
     fp.add(egui::Shape::convex_polygon(poly, pal.outline, Stroke::NONE));
 
-    // 片子上的数字跟着片子一起压扁
-    paint_text_projected(
-        c.ctx,
-        &fp,
-        galley,
-        gpos,
-        pal.primary,
-        clip,
-        pivot,
-        cx,
-        persp,
-        cos_a,
-        sin_a,
-    );
+    for (galley, gpos) in items {
+        let icx = gpos.x + galley.size().x * 0.5;
+        paint_text_projected(c.ctx, &fp, galley.clone(), *gpos, pal.primary, pivot, icx, persp, cos_a, sin_a);
+    }
 
     // 明暗：两端为 0，所以翻片出现和消失的那一帧不会闪亮
     if shade > 0.004 {
@@ -373,10 +465,10 @@ fn draw_flap(
             let y0 = pivot + (outer - pivot) * t0;
             let y1 = pivot + (outer - pivot) * t1;
             let quad = [
-                proj_point(cell.left(), y0, pivot, cx, persp, cos_a, sin_a),
-                proj_point(cell.right(), y0, pivot, cx, persp, cos_a, sin_a),
-                proj_point(cell.right(), y1, pivot, cx, persp, cos_a, sin_a),
-                proj_point(cell.left(), y1, pivot, cx, persp, cos_a, sin_a),
+                proj_point(left, y0, pivot, cx, persp, cos_a, sin_a),
+                proj_point(right, y0, pivot, cx, persp, cos_a, sin_a),
+                proj_point(right, y1, pivot, cx, persp, cos_a, sin_a),
+                proj_point(left, y1, pivot, cx, persp, cos_a, sin_a),
             ];
             let mid = (t0 + t1) * 0.5;
             let dark = if upward {
@@ -394,7 +486,7 @@ fn draw_flap(
     }
 }
 
-/// 把一段文字按同一个投影变画出来。
+/// 把一段文字按同一个投影变换画出来。
 #[allow(clippy::too_many_arguments)]
 fn paint_text_projected(
     ctx: &egui::Context,
@@ -402,7 +494,6 @@ fn paint_text_projected(
     galley: Arc<egui::Galley>,
     pos: Pos2,
     color: Color32,
-    clip: Rect,
     pivot: f32,
     cx: f32,
     persp: f32,
@@ -415,13 +506,12 @@ fn paint_text_projected(
         shape: egui::Shape::Text(shape),
     };
     let prims = ctx.tessellate(vec![clipped], ctx.pixels_per_point());
-    let target = painter.with_clip_rect(clip);
     for prim in prims {
         if let egui::epaint::Primitive::Mesh(mut mesh) = prim.primitive {
             for v in &mut mesh.vertices {
                 v.pos = proj_point(v.pos.x, v.pos.y, pivot, cx, persp, cos_a, sin_a);
             }
-            target.add(egui::Shape::Mesh(Arc::new(mesh)));
+            painter.add(egui::Shape::Mesh(Arc::new(mesh)));
         }
     }
 }

@@ -1,7 +1,7 @@
-use super::{date_text, Ctx};
-use crate::theme::{self, rel};
+use super::{date_block_height, draw_date_block, Ctx};
+use crate::theme::rel;
 use chrono::Timelike;
-use eframe::egui::{pos2, Align2, FontFamily, FontId};
+use eframe::egui::{pos2, FontFamily, FontId};
 
 pub fn draw(c: &Ctx) {
     let p = c.painter;
@@ -75,15 +75,9 @@ pub fn draw(c: &Ctx) {
     }
 
     if c.cfg.show_date {
-        let font_date = theme::cjk_font(short * rel::DATE);
-        let date_y = top + h_main + short * 0.085;
-        p.text(
-            pos2(c.rect.center().x, date_y),
-            Align2::CENTER_CENTER,
-            date_text(dt),
-            font_date,
-            pal.secondary,
-        );
+        let date_font = short * rel::DATE;
+        let block_h = date_block_height(date_font);
+        let date_cy = top + h_main + short * 0.085;
+        draw_date_block(c, c.rect.center().x, date_cy - block_h * 0.5, date_font);
     }
-
 }

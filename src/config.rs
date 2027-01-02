@@ -44,6 +44,8 @@ pub struct Config {
     pub theme: String,
     /// 表盘: digital / analog / flip
     pub dial: String,
+    /// 翻页粒度：digit（每位独立翻）/ group（同一张卡的两位一起翻）
+    pub flip_grain: String,
     pub hour24: bool,
     pub show_seconds: bool,
     pub show_date: bool,
@@ -75,6 +77,7 @@ impl Default for Config {
         Self {
             theme: "midnight".to_owned(),
             dial: "digital".to_owned(),
+            flip_grain: "digit".to_owned(),
             hour24: true,
             show_seconds: true,
             show_date: true,

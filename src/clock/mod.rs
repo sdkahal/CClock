@@ -3,8 +3,8 @@ pub mod digital;
 pub mod flip;
 
 use crate::{config::Config, theme};
-use chrono::{DateTime, Datelike, Local, Weekday};
-use eframe::egui::{self, Painter, Rect};
+use chrono::{DateTime, Datelike, Local, Timelike, Weekday};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, Painter, Rect};
 
 pub struct Ctx<'a> {
     pub ctx: &'a egui::Context,
@@ -38,12 +38,97 @@ pub fn weekday_cn(w: Weekday) -> &'static str {
     }
 }
 
-pub fn date_text(now: &DateTime<Local>) -> String {
-    format!(
-        "{}年{}月{}日  {}",
-        now.year(),
-        now.month(),
-        now.day(),
-        weekday_cn(now.weekday())
+/// 日期块的总高：日期行（含星期胶囊）+ 间隔 + 问候行
+pub fn date_block_height(date_font: f32) -> f32 {
+    date_font * 1.35 + date_font * 0.30 + date_font * 0.85
+}
+
+/// 让颜色向背景靠一点，看起来“淡一些”。深色、浅色主题都不会变得看不清。
+fn fade_to_bg(c: Color32, bg: Color32, t: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(
+        mix(c.r(), bg.r()),
+        mix(c.g(), bg.g()),
+        mix(c.b(), bg.b()),
     )
+}
+
+/// 按当前时段给一句问候
+pub fn greeting(hour: u32) -> &'static str {
+    match hour {
+        5..=7 => "早上好，新的一天开始了",
+        8..=10 => "上午好，来专注一会儿吧",
+        11..=12 => "中午好，记得吃午饭",
+        13..=16 => "下午好，来一个番茄钟？",
+        17..=18 => "傍晚好，收个尾",
+        19..=22 => "晚上好，别熬太晚",
+        _ => "夜深了，早点休息",
+    }
+}
+
+/// 画一整块日期区域：
+/// 第一行是「2027年1月2日」+ 包着星期几的圆角胶囊（带阴影），
+/// 第二行是按时间变化的问候，字号比日期小、颜色比日期淡。
+/// `top` 是这一块的上边缘，`cx` 是水平中心。
+pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
+    let p = c.painter;
+    let pal = c.pal;
+    let dt = &c.now;
+
+    let line_h = date_font * 1.35;
+    let week_font = date_font * 0.82;
+
+    let date_str = format!("{}年{}月{}日", dt.year(), dt.month(), dt.day());
+    let week_str = weekday_cn(dt.weekday());
+
+    let g_date = p.layout_no_wrap(date_str, theme::cjk_font(date_font), pal.secondary);
+    let g_week = p.layout_no_wrap(week_str, theme::cjk_font(week_font), pal.primary);
+
+    let pad_x = date_font * 0.45;
+    let pill_w = g_week.size().x + pad_x * 2.0;
+    let gap = date_font * 0.40;
+    let date_w = g_date.size().x;
+
+    let total = date_w + gap + pill_w;
+    let left = cx - total * 0.5;
+    let line_cy = top + line_h * 0.5;
+
+    // 日期
+    p.galley(
+        pos2(left, line_cy - g_date.size().y * 0.5),
+        g_date,
+        pal.secondary,
+    );
+
+    // 星期胶囊：先叠几层淡影，再盖胶囊本体
+    let pill = Rect::from_min_size(pos2(left + date_w + gap, top), vec2(pill_w, line_h));
+    let r = line_h * 0.5;
+    for i in (0..4).rev() {
+        let g = (i as f32 + 1.0) * (date_font * 0.035);
+        let a = (30.0 - i as f32 * 7.0).max(6.0) as u8;
+        p.rect_filled(
+            pill.translate(vec2(0.0, g * 0.55)).expand(g),
+            r + g,
+            Color32::from_black_alpha(a),
+        );
+    }
+    p.rect_filled(pill, r, pal.outline);
+    p.text(
+        pill.center(),
+        Align2::CENTER_CENTER,
+        week_str,
+        theme::cjk_font(week_font),
+        pal.primary,
+    );
+
+    // 问候：更小、更淡
+    let greet_font = date_font * 0.62;
+    let gy = top + line_h + date_font * 0.30 + greet_font * 0.65;
+    p.text(
+        pos2(cx, gy),
+        Align2::CENTER_CENTER,
+        greeting(dt.hour()),
+        theme::cjk_font(greet_font),
+        fade_to_bg(pal.secondary, pal.bg, 0.35),
+    );
 }
