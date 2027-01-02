@@ -39,6 +39,8 @@ struct App {
     hint: Option<String>,
     hint_at: Option<f64>,
     applied_font: String,
+    /// 设置抽屉的滑动进度：0 = 完全收起，1 = 完全展开
+    settings_anim: f32,
 }
 
 impl App {
@@ -93,6 +95,7 @@ impl App {
             hint,
             hint_at: None,
             applied_font: cfg_font,
+            settings_anim: 0.0,
         }
     }
 
@@ -258,7 +261,25 @@ impl eframe::App for App {
             if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
                 self.start_pause();
             }
+            // Esc 关抽屉；但提醒遮罩在的时候让给它，避免一按关两个
+            if self.open_settings
+                && self.pomo.state != State::Alerting
+                && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                self.open_settings = false;
+            }
         }
+
+        // 抽屉滑动：每帧推进一点，约 0.22 秒走完；滑到位就停，不再连帧
+        let target = if self.open_settings { 1.0 } else { 0.0 };
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        let step = dt / 0.22;
+        if self.settings_anim < target {
+            self.settings_anim = (self.settings_anim + step).min(1.0);
+        } else if self.settings_anim > target {
+            self.settings_anim = (self.settings_anim - step).max(0.0);
+        }
+        let settings_sliding = self.settings_anim != target;
 
         // 托盘菜单
         let acts = self.tray.poll();
@@ -454,10 +475,11 @@ impl eframe::App for App {
             }
         }
 
-        if self.open_settings {
-            ui::settings_window(
+        if self.open_settings || self.settings_anim > 0.002 {
+            ui::settings_panel(
                 ctx,
                 &mut self.open_settings,
+                self.settings_anim,
                 &mut self.cfg,
                 &mut self.settings_page,
                 &mut self.capturing,
@@ -509,7 +531,10 @@ impl eframe::App for App {
 
         // 重绘调度：闪烁时连帧，其余每秒一次
         let sub_ms = (now.nanosecond() / 1_000_000) as u64;
-        if self.flip.animating() || self.pomo.flashing(self.cfg.flash_secs.max(0.0)) {
+        if settings_sliding
+            || self.flip.animating()
+            || self.pomo.flashing(self.cfg.flash_secs.max(0.0))
+        {
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(Duration::from_millis(1000 - sub_ms + 10));
