@@ -82,7 +82,7 @@ pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
     let week_str = weekday_cn(dt.weekday());
 
     let g_date = p.layout_no_wrap(date_str, theme::cjk_font(date_font), pal.secondary);
-    let g_week = p.layout_no_wrap(week_str, theme::cjk_font(week_font), pal.primary);
+    let g_week = p.layout_no_wrap(week_str.to_owned(), theme::cjk_font(week_font), pal.primary);
 
     let pad_x = date_font * 0.45;
     let pill_w = g_week.size().x + pad_x * 2.0;
