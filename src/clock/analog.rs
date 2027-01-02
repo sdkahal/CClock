@@ -45,7 +45,7 @@ pub fn draw(c: &Ctx) {
     if c.cfg.show_date {
         let font_date = theme::cjk_font(short * rel::DATE);
         p.text(
-            pos2(c.rect.center().x, c.rect.bottom() - short * 0.10),
+            pos2(c.rect.center().x, c.rect.bottom() - short * 0.155),
             Align2::CENTER_CENTER,
             date_text(dt),
             font_date,

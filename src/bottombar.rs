@@ -11,7 +11,12 @@ pub enum BarAction {
     Reset,
 }
 
-/// 底部细长条：轮次圆点 + 进度条 + 剩余时间 + 开始/暂停
+/// 半透明色，用于遮罩上的次按钮
+fn ghost(c: Color32, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+/// 底部细长条：轮次圆点 + 剩余时间 + 进度条 + 开始/暂停
 pub fn show(
     ctx: &egui::Context,
     cfg: &Config,
@@ -33,17 +38,16 @@ pub fn show(
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
             let p = ui.painter().clone();
+            let cy = rect.center().y;
 
-            // 条底
             p.rect_filled(rect, h * 0.5, pal.outline);
 
-            // 先登记整条（右键 = 重置），后登记的按钮在它上层，点击不会被抢
+            // 整条先登记（右键 = 重置），后登记的按钮在上层，点击不被抢
             let bar_resp = ui.interact(rect, ui.id().with("bar"), Sense::click());
             if bar_resp.secondary_clicked() {
                 action = Some(BarAction::Reset);
             }
 
-            let cy = rect.center().y;
             let font = FontId::new(short * 0.030, FontFamily::Proportional);
 
             // 左侧轮次圆点
@@ -55,47 +59,27 @@ pub fn show(
             } else {
                 pomo.done_focus % n
             };
-            let mut dx = rect.left() + short * 0.030;
+            let mut dx = rect.left() + h * 0.55;
             for i in 0..n {
                 let c = if i < filled { pal.accent } else { pal.secondary };
-                let _ = if i < filled {
-                    p.circle_filled(pos2(dx, cy), dot_r, c)
+                if i < filled {
+                    p.circle_filled(pos2(dx, cy), dot_r, c);
                 } else {
-                    p.circle_stroke(pos2(dx, cy), dot_r, Stroke::new(1.2, c))
-                };
+                    p.circle_stroke(pos2(dx, cy), dot_r, Stroke::new(1.2, c));
+                }
                 dx += dot_step;
             }
 
-            // 右侧按钮
-            let btn_w = short * 0.115;
-            let btn_h = h * 0.74;
-            let btn_rect = Rect::from_center_size(
-                pos2(rect.right() - short * 0.030 - btn_w * 0.5, cy),
+            // 右侧按钮：上下留白与右边留白相同，且与条同心
+            let pad = h * 0.17;
+            let btn_h = h - pad * 2.0;
+            let btn_w = h * 1.55;
+            let btn_rect = Rect::from_min_size(
+                pos2(rect.right() - pad - btn_w, rect.top() + pad),
                 vec2(btn_w, btn_h),
             );
-            // 剩余时间
-            let time_rect = Rect::from_center_size(
-                pos2(btn_rect.left() - short * 0.075, cy),
-                vec2(short * 0.13, h),
-            );
 
-            // 中间进度条
-            let bar_left = dx + short * 0.02;
-            let bar_right = time_rect.left() - short * 0.03;
-            let bar_w = (bar_right - bar_left).max(short * 0.05);
-            let bar_h = (short * 0.008).max(2.0);
-            let track = Rect::from_center_size(
-                pos2(bar_left + bar_w * 0.5, cy),
-                vec2(bar_w, bar_h),
-            );
-            p.rect_filled(track, bar_h * 0.5, pal.bg);
-            let fill_w = bar_w * pomo.progress().clamp(0.0, 1.0);
-            if fill_w > 0.5 {
-                let fill = Rect::from_min_size(track.min, vec2(fill_w, bar_h));
-                p.rect_filled(fill, bar_h * 0.5, pal.accent);
-            }
-
-            // 剩余时间
+            // 剩余时间：紧跟圆点，左对齐；长度靠实测，不会碰到按钮
             let label = match pomo.state {
                 State::Running | State::Paused => {
                     format!("{} {}", pomo.phase.label(), pomodoro::mmss(pomo.remaining()))
@@ -103,18 +87,33 @@ pub fn show(
                 State::Alerting => "已结束".to_owned(),
                 State::Idle => format!("{} {}", pomo.phase.label(), pomodoro::mmss(pomo.total())),
             };
-            p.text(
-                time_rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                font.clone(),
-                pal.primary,
-            );
+            let galley = p.layout_no_wrap(label, font.clone(), pal.primary);
+            let text_x = dx + h * 0.32;
+            let text_w = galley.size().x;
+            let text_h = galley.size().y;
+            p.galley(pos2(text_x, cy - text_h * 0.5), galley, pal.primary);
+
+            // 进度条：文字右边到按钮左边之间的空余
+            let bar_left = text_x + text_w + h * 0.35;
+            let bar_right = btn_rect.left() - h * 0.45;
+            let bar_h = (short * 0.008).max(2.0);
+            if bar_right - bar_left > short * 0.04 {
+                let bar_w = bar_right - bar_left;
+                let track = Rect::from_center_size(
+                    pos2((bar_left + bar_right) * 0.5, cy),
+                    vec2(bar_w, bar_h),
+                );
+                p.rect_filled(track, bar_h * 0.5, pal.bg);
+                let fw = bar_w * pomo.progress().clamp(0.0, 1.0);
+                if fw > 0.5 {
+                    let fill = Rect::from_min_size(track.min, vec2(fw, bar_h));
+                    p.rect_filled(fill, bar_h * 0.5, pal.accent);
+                }
+            }
 
             // 按钮（自绘 + 手动命中）
             let btn_resp = ui.interact(btn_rect, ui.id().with("pp"), Sense::click());
-            let hover = btn_resp.hovered();
-            let bg = if hover {
+            let bg = if btn_resp.hovered() {
                 pal.accent.gamma_multiply(1.15)
             } else {
                 pal.accent
@@ -136,18 +135,17 @@ pub fn show(
             if btn_resp.clicked() {
                 action = Some(BarAction::StartPause);
             }
-
         });
 
     action
 }
 
-/// 提醒遮罩（盖在时钟窗口上，只盖副屏）
 pub enum AlertAction {
     Next,
     Later,
 }
 
+/// 提醒遮罩：盖在时钟上（只盖副屏），按钮在最上层
 pub fn alert(
     ctx: &egui::Context,
     pal: &Palette,
@@ -158,9 +156,11 @@ pub fn alert(
     alpha: f32,
 ) -> Option<AlertAction> {
     let screen = ctx.screen_rect();
+
+    // 遮罩画在 Foreground 层；按钮所在的 Area 用 Tooltip 层（更高），所以不会被盖住
     let layer = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Tooltip,
-        egui::Id::new("cclock_alert_layer"),
+        egui::Order::Foreground,
+        egui::Id::new("cclock_alert_mask"),
     ));
     layer.rect_filled(
         screen,
@@ -170,32 +170,41 @@ pub fn alert(
 
     let font_title = FontId::new(short * 0.085, FontFamily::Proportional);
     let font_sub = FontId::new(short * 0.032, FontFamily::Proportional);
-    let cy = screen.center().y - short * 0.06;
+    let cx = screen.center().x;
+    let cy = screen.center().y - short * 0.055;
+
     layer.text(
-        pos2(screen.center().x, cy),
+        pos2(cx, cy),
         Align2::CENTER_CENTER,
         title,
         font_title,
         pal.primary,
     );
     layer.text(
-        pos2(screen.center().x, cy + short * 0.075),
+        pos2(cx, cy + short * 0.075),
         Align2::CENTER_CENTER,
         sub,
         font_sub,
         pal.secondary,
     );
 
+    // 两个按钮整体水平居中
+    let bh = short * 0.075;
+    let bw_next = short * 0.21;
+    let bw_later = short * 0.13;
+    let gap = short * 0.025;
+    let total = bw_next + gap + bw_later;
+    let left = cx - total * 0.5;
+    let top = cy + short * 0.135;
+
     let mut out = None;
     egui::Area::new(egui::Id::new("cclock_alert_btns"))
-        .fixed_pos(pos2(screen.center().x - short * 0.30, cy + short * 0.14))
+        .fixed_pos(pos2(left, top))
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
-            let bh = short * 0.07;
-            let bw = short * 0.22;
-            let font = FontId::new(short * 0.030, FontFamily::Proportional);
+            let font = FontId::new(short * 0.032, FontFamily::Proportional);
             ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(bw, bh), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(vec2(bw_next, bh), Sense::hover());
                 let p = ui.painter().clone();
                 let resp = ui.interact(r, ui.id().with("alert_next"), Sense::click());
                 let bg = if resp.hovered() {
@@ -209,13 +218,24 @@ pub fn alert(
                     out = Some(AlertAction::Next);
                 }
 
-                ui.add_space(short * 0.04);
+                ui.add_space(gap);
 
-                let (r2, _) = ui.allocate_exact_size(vec2(bw * 0.8, bh), Sense::hover());
+                let (r2, _) = ui.allocate_exact_size(vec2(bw_later, bh), Sense::hover());
                 let p2 = ui.painter().clone();
                 let resp2 = ui.interact(r2, ui.id().with("alert_later"), Sense::click());
-                p2.rect_filled(r2, bh * 0.5, pal.outline);
-                p2.text(r2.center(), Align2::CENTER_CENTER, "稍后", font, pal.secondary);
+                let fill = if resp2.hovered() {
+                    ghost(pal.secondary, 90)
+                } else {
+                    ghost(pal.secondary, 55)
+                };
+                p2.rect_filled(r2, bh * 0.5, fill);
+                p2.text(
+                    r2.center(),
+                    Align2::CENTER_CENTER,
+                    "稍后",
+                    font,
+                    pal.primary,
+                );
                 if resp2.clicked() {
                     out = Some(AlertAction::Later);
                 }
