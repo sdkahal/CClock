@@ -109,13 +109,19 @@ pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
     let r = line_h * 0.5;
     let strength = c.cfg.shadow.clamp(0.0, 1.0);
     if strength > 0.004 {
-        let spread = line_h * 0.26 * strength;
+        let sun = if c.cfg.shadow_follow_time {
+            theme::sun_shadow(dt.hour() as f32 + dt.minute() as f32 / 60.0)
+        } else {
+            theme::SunShadow::FIXED_DOWN
+        };
+        let spread = line_h * 0.26 * strength * sun.len.clamp(0.3, 1.6);
+        let dir = vec2(sun.dir_x, 0.55);
         let steps = 6;
         for i in (0..steps).rev() {
             let g = spread * (i as f32 + 1.0) / steps as f32;
-            let alpha = (16.0 * strength).min(38.0) as u8;
+            let alpha = (16.0 * strength * sun.alpha).clamp(1.0, 38.0) as u8;
             p.rect_filled(
-                pill.translate(vec2(0.0, g * 0.55)).expand(g),
+                pill.translate(dir * g).expand(g),
                 r + g,
                 Color32::from_black_alpha(alpha),
             );

@@ -55,6 +55,8 @@ pub struct Config {
     pub corner_radius: f32,
     /// 阴影强度 0..1
     pub shadow: f32,
+    /// 阴影方向和长度是否随时间（太阳位置）变化
+    pub shadow_follow_time: bool,
     /// 自定义提示音 wav 路径，空字符串 = 内置音
     pub sound: String,
     /// 提醒遮罩闪烁秒数
@@ -84,6 +86,7 @@ impl Default for Config {
             monitor: String::new(),
             corner_radius: 14.0,
             shadow: 0.30,
+            shadow_follow_time: true,
             sound: String::new(),
             flash_secs: 3.0,
             window_mode: false,

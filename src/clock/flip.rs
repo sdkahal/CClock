@@ -1,5 +1,6 @@
 use super::{draw_date_block, Ctx};
 use crate::theme::{self, rel, Palette};
+use chrono::Timelike;
 use eframe::egui::{
     self, pos2, vec2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke,
 };
@@ -197,7 +198,7 @@ fn draw_card(
     let bot_pivot = hinge + seam;
     let persp = (c.short * 1.8).max(200.0);
 
-    draw_shadow(p, card, radius, c.cfg.shadow, c.short);
+    draw_shadow(c, p, card, radius);
     p.rect_filled(card, radius, pal.outline);
 
     let font = FontId::new(font_size, FontFamily::Proportional);
@@ -534,17 +535,26 @@ fn paint_text_projected(
     }
 }
 
-/// 卡片投影。
-fn draw_shadow(p: &Painter, rect: Rect, radius: f32, strength: f32, short: f32) {
+/// 卡片投影。方向和长短可以跟着太阳位置变。
+fn draw_shadow(c: &Ctx, p: &Painter, rect: Rect, radius: f32) {
+    let strength = c.cfg.shadow.clamp(0.0, 1.0);
     if strength <= 0.001 {
         return;
     }
-    let spread = short * 0.035 * strength;
+    let sun = if c.cfg.shadow_follow_time {
+        theme::sun_shadow(c.now.hour() as f32 + c.now.minute() as f32 / 60.0)
+    } else {
+        theme::SunShadow::FIXED_DOWN
+    };
+    // 长度上限：不让阴影拉得太长而被卡片边界裁出一截
+    let spread = c.short * 0.035 * strength * sun.len.clamp(0.3, 1.6);
+    let dir = vec2(sun.dir_x, 0.55);
     let steps = 8;
     for i in (0..steps).rev() {
-        let g = spread * (i as f32 + 1.0) / steps as f32;
-        let alpha = (18.0 * strength).min(40.0) as u8;
-        let r = rect.translate(vec2(0.0, g * 0.6)).expand(g);
+        let k = (i as f32 + 1.0) / steps as f32;
+        let g = spread * k;
+        let alpha = (18.0 * strength * sun.alpha).clamp(1.0, 40.0) as u8;
+        let r = rect.translate(dir * g).expand(g);
         p.rect_filled(r, radius + g, Color32::from_black_alpha(alpha));
     }
 }

@@ -173,6 +173,7 @@ fn page_theme(ui: &mut egui::Ui, cfg: &mut Config) {
     ui.separator();
     ui.add(egui::Slider::new(&mut cfg.corner_radius, 0.0..=40.0).text("圆角（基准像素）"));
     ui.add(egui::Slider::new(&mut cfg.shadow, 0.0..=1.0).text("阴影强度"));
+    ui.checkbox(&mut cfg.shadow_follow_time, "阴影随时间移动（跟着太阳位置改变方向和长短）");
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {

@@ -160,3 +160,68 @@ pub const CJK_FAMILY: &str = "cclock_cjk_family";
 pub fn cjk_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(CJK_FAMILY.into()))
 }
+
+/// 阴影描述：方向、长度、浓度。
+/// dir_x 为 -1（偏左最多）到 +1（偏右最多），len 是长度倍数，alpha 是浓度倍数。
+#[derive(Clone, Copy)]
+pub struct SunShadow {
+    pub dir_x: f32,
+    pub len: f32,
+    pub alpha: f32,
+}
+
+impl SunShadow {
+    /// 不跟时间时的样子：正下方、常规长度、正常浓度。
+    pub const FIXED_DOWN: SunShadow = SunShadow {
+        dir_x: 0.0,
+        len: 1.0,
+        alpha: 1.0,
+    };
+
+    /// 夜间月光：正下方、短一点、很淡。
+    pub const MOONLIGHT: SunShadow = SunShadow {
+        dir_x: 0.0,
+        len: 0.45,
+        alpha: 0.30,
+    };
+}
+
+/// 一天里的关键帧：(时刻, 方向, 长度, 浓度)
+/// 太阳东升西落，所以早上偏左、正午正下、傍晚偏右；太阳越低影子越长。
+const SUN_KEYS: [(f32, f32, f32, f32); 7] = [
+    (5.0, 0.0, 0.55, 0.35),
+    (6.5, -1.0, 1.00, 0.75),
+    (9.0, -0.55, 0.80, 0.85),
+    (12.0, 0.0, 0.55, 1.00),
+    (15.0, 0.55, 0.80, 0.85),
+    (17.5, 1.0, 1.00, 0.75),
+    (19.0, 0.0, 0.55, 0.35),
+];
+
+/// 平滑过渡（两端变化慢、中间快），避免在关键帧处出现拐角。
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 按当前时刻（小数小时）取阴影参数。
+/// 5:00 之前和 19:00 之后都用月光；中间在相邻关键帧之间插值。
+pub fn sun_shadow(hour: f32) -> SunShadow {
+    let h = hour.rem_euclid(24.0);
+    if h < SUN_KEYS[0].0 || h >= SUN_KEYS[SUN_KEYS.len() - 1].0 {
+        return SunShadow::MOONLIGHT;
+    }
+    for i in 0..SUN_KEYS.len() - 1 {
+        let (h0, x0, l0, a0) = SUN_KEYS[i];
+        let (h1, x1, l1, a1) = SUN_KEYS[i + 1];
+        if h >= h0 && h <= h1 {
+            let t = smoothstep((h - h0) / (h1 - h0));
+            return SunShadow {
+                dir_x: x0 + (x1 - x0) * t,
+                len: l0 + (l1 - l0) * t,
+                alpha: a0 + (a1 - a0) * t,
+            };
+        }
+    }
+    SunShadow::MOONLIGHT
+}
