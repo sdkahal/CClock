@@ -135,9 +135,9 @@ impl eframe::App for App {
             let flashing = self.pomo.flashing(flash);
             let elapsed = self.pomo.alert_elapsed();
             let alpha = if flashing {
-                0.35 + 0.20 * (elapsed * std::f32::consts::TAU * 2.0).sin()
+                0.50 + 0.22 * (elapsed * std::f32::consts::TAU * 2.0).sin()
             } else {
-                0.55
+                0.78
             };
 
             let ended_focus = self.pomo.ended == Some(Phase::Focus);

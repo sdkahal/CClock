@@ -43,9 +43,9 @@ pub fn draw(c: &Ctx) {
     p.circle_filled(center, short * 0.006, pal.accent);
 
     if c.cfg.show_date {
-        let font_date = theme::cjk_font(short * rel::DATE);
+        let font_date = theme::cjk_font(short * rel::DATE * 0.82);
         p.text(
-            pos2(c.rect.center().x, c.rect.bottom() - short * 0.155),
+            pos2(c.rect.center().x, center.y - radius - short * 0.055),
             Align2::CENTER_CENTER,
             date_text(dt),
             font_date,

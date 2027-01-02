@@ -88,14 +88,14 @@ pub fn show(
                 State::Idle => format!("{} {}", pomo.phase.label(), pomodoro::mmss(pomo.total())),
             };
             let galley = p.layout_no_wrap(label, font.clone(), pal.primary);
-            let text_x = dx + h * 0.32;
+            let text_x = dx + h * 0.18;
             let text_w = galley.size().x;
             let text_h = galley.size().y;
             p.galley(pos2(text_x, cy - text_h * 0.5), galley, pal.primary);
 
             // 进度条：文字右边到按钮左边之间的空余
-            let bar_left = text_x + text_w + h * 0.35;
-            let bar_right = btn_rect.left() - h * 0.45;
+            let bar_left = text_x + text_w + h * 0.18;
+            let bar_right = btn_rect.left() - h * 0.30;
             let bar_h = (short * 0.008).max(2.0);
             if bar_right - bar_left > short * 0.04 {
                 let bar_w = bar_right - bar_left;
