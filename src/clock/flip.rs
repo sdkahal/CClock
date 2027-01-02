@@ -2,10 +2,11 @@ use super::{date_text, Ctx};
 use crate::theme::{self, rel, Palette};
 use chrono::Timelike;
 use eframe::egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Rect, Stroke,
+    self, pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Rect, Stroke,
 };
+use std::sync::Arc;
 
-const FLIP_SECS: f64 = 0.25;
+const FLIP_SECS: f64 = 0.45;
 
 /// 翻页钟的运行时状态：记住当前值、上一个值、动画进度。
 #[derive(Default)]
@@ -26,7 +27,6 @@ impl FlipState {
         }
     }
 
-    /// 每帧调用：时间一变就记下旧值并启动 250ms 动画。
     pub fn tick(&mut self, h: u32, m: u32, now_t: f64) {
         if self.cur_h != h || self.cur_m != m {
             self.prev_h = self.cur_h;
@@ -79,8 +79,8 @@ pub fn draw(c: &Ctx) {
     let min_now = format!("{:02}", c.flip.cur_m);
     let min_prev = format!("{:02}", c.flip.prev_m);
 
-    draw_card(p, hour_rect, &hour_now, &hour_prev, c, radius, font_size, &pal);
-    draw_card(p, min_rect, &min_now, &min_prev, c, radius, font_size, &pal);
+    draw_card(c, hour_rect, &hour_now, &hour_prev, radius, font_size, &pal);
+    draw_card(c, min_rect, &min_now, &min_prev, radius, font_size, &pal);
 
     // 中间的冒号
     let dot = short * 0.011;
@@ -88,7 +88,7 @@ pub fn draw(c: &Ctx) {
     p.circle_filled(pos2(colon_x, cy - card_h * 0.14), dot, pal.accent);
     p.circle_filled(pos2(colon_x, cy + card_h * 0.14), dot, pal.accent);
 
-    // 秒：放在右侧卡片（分钟）的右下角
+    // 秒：放在分钟卡片右下角
     if c.cfg.show_seconds {
         let pad = short * 0.024;
         let font_sec = FontId::new(short * 0.042, FontFamily::Proportional);
@@ -100,6 +100,7 @@ pub fn draw(c: &Ctx) {
             pal.secondary,
         );
     }
+
     let below = cy + card_h * 0.5 + short * 0.075;
     if c.cfg.show_date {
         p.text(
@@ -112,60 +113,146 @@ pub fn draw(c: &Ctx) {
     }
 }
 
+/// 把一段文字以“沿铰链线纵向压缩”的方式画出来。
+/// 做法：先让 egui 把字形转成三角形网格，再把顶点 Y 往铰链线拉近——
+/// 这比逐帧重新排版不同字号的文字快很多，而且笔画是真正的压扁而不是“又小一号”。
+#[allow(clippy::too_many_arguments)]
+fn paint_text(
+    ctx: &egui::Context,
+    painter: &Painter,
+    galley: Arc<egui::Galley>,
+    pos: egui::Pos2,
+    color: Color32,
+    clip: Rect,
+    hinge: f32,
+    scale: f32,
+) {
+    if scale <= 0.02 {
+        return;
+    }
+    if (scale - 1.0).abs() < 0.002 {
+        painter.with_clip_rect(clip).galley(pos, galley, color);
+        return;
+    }
+
+    let shape = egui::epaint::TextShape::new(pos, galley, color);
+    let clipped = egui::epaint::ClippedShape {
+        clip_rect: clip,
+        shape: egui::Shape::Text(shape),
+    };
+    let prims = ctx.tessellate(vec![clipped], ctx.pixels_per_point());
+    for prim in prims {
+        if let egui::epaint::Primitive::Mesh(mut mesh) = prim.primitive {
+            for v in &mut mesh.vertices {
+                v.pos.y = hinge + (v.pos.y - hinge) * scale;
+            }
+            painter.add(egui::Shape::Mesh(Arc::new(mesh)));
+        }
+    }
+}
+
 fn draw_card(
-    p: &Painter,
+    c: &Ctx,
     rect: Rect,
     cur: &str,
     prev: &str,
-    c: &Ctx,
     radius: f32,
     font_size: f32,
     pal: &Palette,
 ) {
+    let p = c.painter;
     let short = c.short;
     let t = c.flip.t;
-    let mid = rect.center().y;
 
-    // 阴影：叠几层逐渐变大、变淡的圆角矩形，模拟柔化边缘
+    // 阴影 + 卡身
     draw_shadow(p, rect, radius, c.cfg.shadow, short);
-
-    // 卡身
     p.rect_filled(rect, radius, pal.outline);
 
-    // 新数字：上下两半已经是新值
-    let font = FontId::new(font_size, FontFamily::Proportional);
-    p.text(rect.center(), Align2::CENTER_CENTER, cur, font, pal.primary);
+    let hinge = rect.center().y;
+    let top_half = Rect::from_min_max(rect.min, pos2(rect.right(), hinge));
+    let bot_half = Rect::from_min_max(pos2(rect.left(), hinge), rect.max);
 
-    // 假 3D：上半卡带着旧数字，向中缝压扁并变暗
-    if t < 1.0 {
-        let s = 1.0 - t;
-        let flap_h = rect.height() * 0.5 * s;
-        let flap = Rect::from_min_max(pos2(rect.left(), mid - flap_h), pos2(rect.right(), mid));
-        let fp = p.with_clip_rect(flap);
-        let ffont = FontId::new((font_size * s).max(1.0), FontFamily::Proportional);
-        fp.text(
-            pos2(rect.center().x, mid - flap_h * 0.5),
-            Align2::CENTER_CENTER,
-            prev,
-            ffont,
-            pal.primary,
+    let font = FontId::new(font_size, FontFamily::Proportional);
+    let g_cur = p.layout_no_wrap(cur.to_owned(), font.clone(), pal.primary);
+    let g_prev = p.layout_no_wrap(prev.to_owned(), font.clone(), pal.primary);
+    let pos_cur = pos2(
+        rect.center().x - g_cur.size().x * 0.5,
+        rect.center().y - g_cur.size().y * 0.5,
+    );
+    let pos_prev = pos2(
+        rect.center().x - g_prev.size().x * 0.5,
+        rect.center().y - g_prev.size().y * 0.5,
+    );
+
+    let animating = t < 1.0;
+
+    // 上半卡：翻牌一开始就是新数字，被下落的旧卡盖住
+    paint_text(
+        c.ctx,
+        p,
+        g_cur.clone(),
+        pos_cur,
+        pal.primary,
+        top_half,
+        hinge,
+        1.0,
+    );
+
+    // 下半卡：前一半时间还是旧数字，后一半才换成新数字
+    if animating && t < 0.5 {
+        paint_text(
+            c.ctx, p, g_prev.clone(), pos_prev, pal.primary, bot_half, hinge, 1.0,
         );
-        let a = ((t * 120.0 * c.cfg.shadow.max(0.15)) as u8).min(160);
-        fp.rect_filled(flap, CornerRadius::ZERO, Color32::from_black_alpha(a));
+    } else {
+        paint_text(
+            c.ctx,
+            p,
+            g_cur.clone(),
+            pos_cur,
+            pal.primary,
+            bot_half,
+            hinge,
+            1.0,
+        );
+    }
+
+    // 翻动中的那张卡
+    if animating {
+        let (s, clip, galley, gpos, flap) = if t < 0.5 {
+            let s = 1.0 - t / 0.5;
+            let flap = Rect::from_min_max(
+                pos2(rect.left(), hinge - rect.height() * 0.5 * s),
+                pos2(rect.right(), hinge),
+            );
+            (s, top_half, g_prev.clone(), pos_prev, flap)
+        } else {
+            let s = (t - 0.5) / 0.5;
+            let flap = Rect::from_min_max(
+                pos2(rect.left(), hinge),
+                pos2(rect.right(), hinge + rect.height() * 0.5 * s),
+            );
+            (s, bot_half, g_cur.clone(), pos_cur, flap)
+        };
+
+        paint_text(c.ctx, p, galley, gpos, pal.primary, clip, hinge, s);
+
+        // 越接近铰链越暗，模拟背光
+        let a = (25.0 + 95.0 * (1.0 - s)) as u8;
+        p.rect_filled(flap, 0.0, Color32::from_black_alpha(a));
     }
 
     // 中缝
     let w = (short * 0.0035).max(1.0);
     p.line_segment(
         [
-            pos2(rect.left() + short * 0.004, mid),
-            pos2(rect.right() - short * 0.004, mid),
+            pos2(rect.left() + short * 0.004, hinge),
+            pos2(rect.right() - short * 0.004, hinge),
         ],
         Stroke::new(w, pal.bg),
     );
 }
 
-/// 卡片投影。午夜黑这类深色背景下，蓝白阴影比黑阴影明显，所以这里直接加暗。
+/// 卡片投影。
 fn draw_shadow(p: &Painter, rect: Rect, radius: f32, strength: f32, short: f32) {
     if strength <= 0.001 {
         return;
@@ -174,7 +261,6 @@ fn draw_shadow(p: &Painter, rect: Rect, radius: f32, strength: f32, short: f32) 
     let steps = 8;
     for i in (0..steps).rev() {
         let g = spread * (i as f32 + 1.0) / steps as f32;
-        // 每层固定很淡，重叠向内自然累积成渐变，不会形成硬黑边
         let alpha = (18.0 * strength).min(40.0) as u8;
         let r = rect.translate(vec2(0.0, g * 0.6)).expand(g);
         p.rect_filled(r, radius + g, Color32::from_black_alpha(alpha));

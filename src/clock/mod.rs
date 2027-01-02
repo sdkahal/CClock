@@ -4,9 +4,10 @@ pub mod flip;
 
 use crate::{config::Config, theme};
 use chrono::{DateTime, Datelike, Local, Weekday};
-use eframe::egui::{Painter, Rect};
+use eframe::egui::{self, Painter, Rect};
 
 pub struct Ctx<'a> {
+    pub ctx: &'a egui::Context,
     pub painter: &'a Painter,
     pub rect: Rect,
     /// 屏幕短边，所有尺寸的比例基准

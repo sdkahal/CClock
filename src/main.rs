@@ -257,6 +257,7 @@ impl eframe::App for App {
         self.flip.tick(disp_hour, now.minute(), t_now);
 
         clock::draw(&clock::Ctx {
+            ctx,
             painter: &painter,
             rect,
             short,
