@@ -14,7 +14,6 @@ pub struct Combo {
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
     Pomodoro,
-    Hide,
 }
 
 fn vk_from_name(name: &str) -> Option<u32> {
@@ -148,7 +147,8 @@ pub fn spawn(
                 ctx.request_repaint();
             }
             if now.1 && !prev.1 {
-                let _ = tx.send(Event::Hide);
+                // 直接切窗口：窗口藏起来后主循环就不跑了，发事件是收不到的
+                crate::tray::toggle_main_window();
                 ctx.request_repaint();
             }
             prev = now;

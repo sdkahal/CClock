@@ -214,7 +214,6 @@ impl eframe::App for App {
         for e in hk {
             match e {
                 hotkey::Event::Pomodoro => self.start_pause(),
-                hotkey::Event::Hide => self.toggle_visible(ctx),
             }
         }
 
