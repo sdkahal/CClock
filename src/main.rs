@@ -32,7 +32,6 @@ struct App {
     combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
     monitor: (i32, i32, i32, i32),
     monitors: Vec<platform::MonitorInfo>,
-    applied_monitor: String,
     applied_window_mode: bool,
     ticks: u32,
     prev_state: State,
@@ -71,7 +70,6 @@ impl App {
             }
         }
         let applied_window_mode = cfg.window_mode;
-        let applied_monitor = cfg.monitor.clone();
         let cfg_font = cfg.font_path.clone();
         let prev_state = pomo.state;
         let prev_phase = pomo.phase;
@@ -88,7 +86,6 @@ impl App {
             combos,
             monitor,
             monitors,
-            applied_monitor,
             applied_window_mode,
             ticks: 0,
             prev_state,
@@ -289,15 +286,16 @@ impl eframe::App for App {
             log(&format!("--- fonts reloaded: {:?}", loaded));
         }
 
-        // 设置里换了显示器：立即把窗口搬过去
-        if self.cfg.monitor != self.applied_monitor {
-            self.applied_monitor = self.cfg.monitor.clone();
-            let rect = self
-                .monitors
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(&self.cfg.monitor))
-                .map(|m| (m.x, m.y, m.width, m.height));
-            if let Some(r) = rect {
+        // 让窗口始终待在设置里选中的那块屏上。
+        // 比的是“窗口现在在哪”而不是“配置变没变”，所以副屏拔掉又插回来时
+        // 会自动搬回去，不用先去选一次其他屏。
+        let want = self
+            .monitors
+            .iter()
+            .find(|m| m.name.eq_ignore_ascii_case(&self.cfg.monitor))
+            .map(|m| (m.x, m.y, m.width, m.height));
+        if let Some(r) = want {
+            if r != self.monitor {
                 self.monitor = r;
                 self.apply_window_mode(ctx);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

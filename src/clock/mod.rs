@@ -128,9 +128,8 @@ pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
         }
     }
     p.rect_filled(pill, r, pal.outline);
-    // 中文字形的度量偏上，往下补一点才视觉居中
     p.text(
-        pos2(pill.center().x, pill.center().y + week_font * 0.055),
+        pill.center(),
         Align2::CENTER_CENTER,
         week_str,
         theme::cjk_font(week_font),
