@@ -3,7 +3,9 @@ use crate::config::{Config, CustomColors};
 use crate::hotkey::Combo;
 use crate::platform;
 use crate::theme::{self, Palette, ThemeKind};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Stroke,
+};
 
 const NAV: [&str; 5] = ["时钟", "番茄钟", "外观", "快捷键", "系统"];
 
@@ -11,34 +13,101 @@ fn with_alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-fn dial_label(id: &str) -> &'static str {
-    match id {
-        "analog" => "指针",
-        "flip" => "翻页",
-        _ => "数字",
+/// 长路径截断成「头…尾」，避免一行字溢出面板。
+fn elide(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_owned();
     }
+    let head: String = s.chars().take(max.saturating_sub(14)).collect();
+    let tail: String = s.chars().skip(n - 12).collect();
+    format!("{head}…{tail}")
 }
 
-/// 分组小标题：字小、字淡、留白大。参考项目就是靠这个分组的，不靠横线。
+/// 把主题配色灌进 egui 的标准控件样式。
+/// 不这么做的话，下拉框、展开的弹层、滑块、按钮全是 egui 默认的白色，
+/// 跟主题完全脱节——这也是「白色控件」的唯一正确解法（逐个改必然漏）。
+fn apply_visuals(ctx: &egui::Context, pal: Palette) {
+    // 只在主题真的变了才灌一次。每帧都 set_visuals 会不断触发重绘，违背省电目标。
+    {
+        let cur = ctx.style();
+        if cur.visuals.panel_fill == pal.bg
+            && cur.visuals.override_text_color == Some(pal.primary)
+        {
+            return;
+        }
+    }
+    let lum = 0.299 * pal.bg.r() as f32 + 0.587 * pal.bg.g() as f32 + 0.114 * pal.bg.b() as f32;
+    let mut v = if lum > 140.0 {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+
+    v.panel_fill = pal.bg;
+    v.window_fill = pal.bg;
+    v.extreme_bg_color = pal.outline;
+    v.faint_bg_color = pal.outline.gamma_multiply(0.6);
+    v.code_bg_color = pal.outline;
+    v.override_text_color = Some(pal.primary);
+    v.hyperlink_color = pal.accent;
+    v.warn_fg_color = pal.accent;
+    v.error_fg_color = pal.accent;
+    v.selection.bg_fill = with_alpha(pal.accent, 0.35);
+    v.selection.stroke = Stroke::new(1.0_f32, pal.primary);
+
+    let ws = &mut v.widgets;
+    ws.noninteractive.bg_fill = pal.outline;
+    ws.noninteractive.weak_bg_fill = pal.outline;
+    ws.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.outline);
+    ws.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.primary);
+
+    ws.inactive.bg_fill = pal.outline;
+    ws.inactive.weak_bg_fill = pal.outline;
+    ws.inactive.bg_stroke = Stroke::new(1.0_f32, pal.outline.gamma_multiply(1.4));
+    ws.inactive.fg_stroke = Stroke::new(1.0_f32, pal.primary);
+
+    ws.hovered.bg_fill = pal.outline.gamma_multiply(1.35);
+    ws.hovered.weak_bg_fill = pal.outline.gamma_multiply(1.35);
+    ws.hovered.bg_stroke = Stroke::new(1.0_f32, pal.accent);
+    ws.hovered.fg_stroke = Stroke::new(1.0_f32, pal.primary);
+
+    ws.active.bg_fill = pal.accent;
+    ws.active.weak_bg_fill = pal.accent;
+    ws.active.bg_stroke = Stroke::new(1.0_f32, pal.accent);
+    ws.active.fg_stroke = Stroke::new(1.0_f32, pal.bg);
+
+    ws.open.bg_fill = pal.outline;
+    ws.open.weak_bg_fill = pal.outline;
+    ws.open.bg_stroke = Stroke::new(1.0_f32, pal.outline.gamma_multiply(1.4));
+    ws.open.fg_stroke = Stroke::new(1.0_f32, pal.primary);
+
+    ctx.set_visuals(v);
+}
+
+/// 分组小标题：字小、字淡、留白大。首屏顶部不再多一段空白。
 fn section(ui: &mut egui::Ui, title: &str, pal: Palette, short: f32) {
-    ui.add_space(short * 0.022);
+    if ui.next_widget_position().y > ui.max_rect().top() + short * 0.014 {
+        ui.add_space(short * 0.020);
+    }
     ui.label(
         egui::RichText::new(title)
             .size(short * 0.017)
             .color(pal.secondary.gamma_multiply(0.62)),
     );
-    ui.add_space(short * 0.008);
+    ui.add_space(short * 0.006);
 }
 
 fn note(ui: &mut egui::Ui, text: &str, pal: Palette, short: f32) {
     ui.label(
         egui::RichText::new(text)
             .size(short * 0.017)
-            .color(pal.secondary.gamma_multiply(0.55)),
+            .color(pal.secondary.gamma_multiply(0.70)),
     );
 }
 
 /// 自绘胶囊开关：替代 egui 原生小方框。
+/// 圆球颜色跟着主题走——写死白色的话，浅色主题下压在浅色轨道上会看不见。
 fn toggle_row(ui: &mut egui::Ui, label: &str, value: &mut bool, pal: Palette, short: f32) {
     let row_h = short * 0.042;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
@@ -67,14 +136,67 @@ fn toggle_row(ui: &mut egui::Ui, label: &str, value: &mut bool, pal: Palette, sh
     } else {
         track.left() + th * 0.5
     };
-    p.circle_filled(pos2(knob_x, track.center().y), th * 0.40, Color32::WHITE);
+    let knob = if *value { pal.bg } else { pal.secondary };
+    p.circle_filled(pos2(knob_x, track.center().y), th * 0.40, knob);
 
     if resp.clicked() {
         *value = !*value;
     }
 }
 
-/// 主题色板：每套一张小卡，左边画它的背景色 + 强调色圆点。
+/// 一排卡片式单选（表盘、翻页方式用）。选中的卡片带强调色描边。
+fn choice_cards(
+    ui: &mut egui::Ui,
+    options: &[(&str, &str)],
+    current: &str,
+    pal: Palette,
+    short: f32,
+    per_row: usize,
+) -> Option<String> {
+    let n = per_row.max(1);
+    let gap = short * 0.012;
+    let card_w = (ui.available_width() - gap * (n as f32 - 1.0)) / n as f32;
+    let card_h = short * 0.052;
+    let mut picked = None;
+    for chunk in options.chunks(n) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (id, label) in chunk {
+                let (rect, resp) = ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+                let sel = current == *id;
+                let p = ui.painter().clone();
+                let fill = if sel {
+                    with_alpha(pal.accent, 0.18)
+                } else if resp.hovered() {
+                    with_alpha(pal.primary, 0.08)
+                } else {
+                    pal.outline
+                };
+                if sel {
+                    // 选中描边用两层矩形实现：外圈强调色，内圈盖回填充色
+                    p.rect_filled(rect, 9.0, pal.accent);
+                    p.rect_filled(rect.shrink(1.2), 8.0, fill);
+                } else {
+                    p.rect_filled(rect, 9.0, fill);
+                }
+                p.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    *label,
+                    theme::cjk_font(short * 0.019),
+                    if sel { pal.primary } else { pal.secondary },
+                );
+                if resp.clicked() {
+                    picked = Some((*id).to_owned());
+                }
+            }
+        });
+    }
+    picked
+}
+
+/// 主题色板：每张卡片直接用那套主题自己的底色和主字色，
+/// 所以无论当前是什么主题，都能看清“选中它会变成什么样子”。
 fn theme_cards(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) {
     let gap = short * 0.014;
     let card_w = (ui.available_width() - gap) * 0.5;
@@ -83,39 +205,32 @@ fn theme_cards(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for k in chunk {
-                let (rect, resp) =
-                    ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
                 let kp = k.palette();
                 let sel = cfg.theme == k.id();
                 let p = ui.painter().clone();
+                let surface = if resp.hovered() {
+                    kp.outline.gamma_multiply(1.25)
+                } else {
+                    kp.bg
+                };
                 if sel {
-                    p.rect_filled(rect, 11.0, pal.accent);
+                    p.rect_filled(rect, 10.0, pal.accent);
+                    p.rect_filled(rect.shrink(1.4), 9.0, surface);
+                } else {
+                    p.rect_filled(rect, 10.0, surface);
                 }
-                let inner = if sel { rect.shrink(1.5) } else { rect };
-                p.rect_filled(
-                    inner,
-                    10.0,
-                    if sel {
-                        kp.outline.gamma_multiply(0.85)
-                    } else if resp.hovered() {
-                        pal.outline.gamma_multiply(1.15)
-                    } else {
-                        pal.outline.gamma_multiply(0.7)
-                    },
-                );
-                let cx = inner.left() + card_h * 0.42;
-                p.circle_filled(pos2(cx, inner.center().y), card_h * 0.26, kp.bg);
                 p.circle_filled(
-                    pos2(cx, inner.center().y),
-                    card_h * 0.13,
+                    pos2(rect.left() + card_h * 0.34, rect.center().y),
+                    card_h * 0.22,
                     kp.accent,
                 );
                 p.text(
-                    pos2(cx + card_h * 0.36, inner.center().y),
+                    pos2(rect.left() + card_h * 0.64, rect.center().y),
                     Align2::LEFT_CENTER,
                     k.label(),
                     theme::cjk_font(short * 0.018),
-                    pal.primary,
+                    kp.primary,
                 );
                 if resp.clicked() {
                     cfg.theme = k.id().to_owned();
@@ -167,7 +282,7 @@ fn monitor_map(
             r,
             4.0,
             if on {
-                pal.accent.gamma_multiply(0.35)
+                with_alpha(pal.accent, 0.35)
             } else if resp.hovered() {
                 pal.outline.gamma_multiply(1.3)
             } else {
@@ -186,6 +301,26 @@ fn monitor_map(
         }
     }
     picked
+}
+
+/// 滑块：标签占一行、滑块占满下一行。
+/// 原来标签和滑块挤在同一行，7 寸屏内容区只有约 250 px，必然错位。
+fn slider_row<T: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut T,
+    range: std::ops::RangeInclusive<T>,
+    pal: Palette,
+    short: f32,
+) {
+    ui.add_space(short * 0.004);
+    ui.label(
+        egui::RichText::new(label)
+            .size(short * 0.018)
+            .color(pal.primary),
+    );
+    ui.spacing_mut().slider_width = (ui.available_width() - short * 0.080).max(70.0);
+    ui.add(egui::Slider::new(value, range));
 }
 
 /// 从屏幕右边缘滑出的设置抽屉。
@@ -213,8 +348,11 @@ pub fn settings_panel(
     let pal = theme::resolve(cfg);
     let font_nav = theme::cjk_font(short * 0.022);
 
+    // 标准控件（下拉、弹层、滑块、按钮）也跟着主题走
+    apply_visuals(ctx, pal);
+
     // 暗底和面板放在同一个图层里：先铺暗底、再画面板，
-    // 这样面板永远在暗底之上，不依赖图层排序（之前"点哪都关"就是排序被换导致的）。
+    // 这样面板永远在暗底之上，不依赖图层排序。
     egui::Area::new(egui::Id::new("cclock_settings"))
         .fixed_pos(screen.min)
         .order(egui::Order::Foreground)
@@ -265,19 +403,17 @@ pub fn settings_panel(
                 },
                 pal.bg,
             );
-            // 左侧一道强调色细边 + 顶部一道极淡高光（纯装饰，不是透明）
-            p.rect_filled(
-                Rect::from_min_size(panel.min, vec2(2.0, panel.height())),
-                CornerRadius::ZERO,
-                pal.accent.gamma_multiply(0.75),
-            );
+            // 顶部一道极淡高光（纯装饰）。左侧竖线已按要求去掉。
             p.rect_filled(
                 Rect::from_min_size(panel.min, vec2(panel.width(), 1.5)),
                 CornerRadius::ZERO,
                 Color32::from_white_alpha(16),
             );
 
-            // 头部：小字大字距的英文点缀 + 中文小标题 + 圆形关闭键
+            // 先吃掉整屏点击：暗底不接收点击的话，点击会穿透到下面的番茄钟条
+            let _ = ui.interact(screen, ui.id().with("scrim_swallow"), Sense::click());
+
+            // 头部：小字大字距的英文点缀 + 中文小标题 + 自绘关闭叉
             p.text(
                 pos2(panel.left() + short * 0.030, panel.top() + head_h * 0.34),
                 Align2::LEFT_CENTER,
@@ -299,15 +435,28 @@ pub fn settings_panel(
             );
             let close = ui.interact(close_rect, ui.id().with("close"), Sense::click());
             if close.hovered() {
-                p.circle_filled(close_rect.center(), short * 0.022, pal.primary.gamma_multiply(0.10));
+                p.circle_filled(
+                    close_rect.center(),
+                    short * 0.022,
+                    with_alpha(pal.primary, 0.10),
+                );
             }
-            let cc = if close.hovered() { pal.primary } else { pal.secondary };
-            p.text(
-                close_rect.center(),
-                Align2::CENTER_CENTER,
-                "×",
-                theme::cjk_font(short * 0.024),
-                cc,
+            let cc = if close.hovered() {
+                pal.primary
+            } else {
+                pal.secondary
+            };
+            // 画两条交叉线而不是字形「×」：字形在字框里偏上偏右，几何上无法居中
+            let arm = short * 0.0075;
+            let cen = close_rect.center();
+            let st = Stroke::new(1.5_f32, cc);
+            p.line_segment(
+                [pos2(cen.x - arm, cen.y - arm), pos2(cen.x + arm, cen.y + arm)],
+                st,
+            );
+            p.line_segment(
+                [pos2(cen.x + arm, cen.y - arm), pos2(cen.x - arm, cen.y + arm)],
+                st,
             );
             if close.clicked() {
                 *open = false;
@@ -322,11 +471,7 @@ pub fn settings_panel(
                 pal.outline,
             );
 
-            // 内容区直接用满剩余高度（层级已经理顺，不需要再给番茄钟条让位）
-            let body = Rect::from_min_max(
-                pos2(panel.left(), panel.top() + head_h),
-                panel.max,
-            );
+            let body = Rect::from_min_max(pos2(panel.left(), panel.top() + head_h), panel.max);
             let nav_w = (w * 0.25).clamp(84.0, 132.0);
 
             ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
@@ -396,8 +541,6 @@ pub fn settings_panel(
                                 .id_salt("cclock_settings_scroll")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    let cw = ui.available_width();
-                                    ui.spacing_mut().slider_width = (cw * 0.50).max(80.0);
                                     match *page {
                                         0 => page_clock(ui, cfg, monitors, pal, short),
                                         1 => page_pomodoro(ui, cfg, pal, short),
@@ -422,35 +565,33 @@ fn page_clock(
     short: f32,
 ) {
     section(ui, "表盘", pal, short);
-    egui::ComboBox::from_id_salt("dial")
-        .selected_text(dial_label(&cfg.dial))
-        .width(ui.available_width() * 0.6)
-        .show_ui(ui, |ui| {
-            for (id, name) in [("digital", "数字"), ("analog", "指针"), ("flip", "翻页")] {
-                if ui.selectable_label(cfg.dial == id, name).clicked() {
-                    cfg.dial = id.to_owned();
-                }
-            }
-        });
+    if let Some(id) = choice_cards(
+        ui,
+        &[("digital", "数字"), ("analog", "指针"), ("flip", "翻页")],
+        &cfg.dial,
+        pal,
+        short,
+        3,
+    ) {
+        cfg.dial = id;
+    }
     if cfg.dial == "flip" {
-        let label = if cfg.flip_grain == "group" {
-            "两个数字一起翻"
-        } else {
-            "单个数字翻"
-        };
-        egui::ComboBox::from_id_salt("grain")
-            .selected_text(label)
-            .width(ui.available_width() * 0.6)
-            .show_ui(ui, |ui| {
-                for (id, name) in [
-                    ("digit", "单个数字翻"),
-                    ("group", "两个数字一起翻"),
-                ] {
-                    if ui.selectable_label(cfg.flip_grain == id, name).clicked() {
-                        cfg.flip_grain = id.to_owned();
-                    }
-                }
-            });
+        ui.add_space(short * 0.010);
+        ui.label(
+            egui::RichText::new("翻页方式")
+                .size(short * 0.017)
+                .color(pal.secondary.gamma_multiply(0.62)),
+        );
+        if let Some(id) = choice_cards(
+            ui,
+            &[("digit", "单个数字翻"), ("group", "两位一起翻")],
+            &cfg.flip_grain,
+            pal,
+            short,
+            2,
+        ) {
+            cfg.flip_grain = id;
+        }
     }
 
     section(ui, "显示", pal, short);
@@ -477,7 +618,8 @@ fn page_clock(
             m.width,
             m.height
         );
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), short * 0.038), Sense::click());
+        let (rect, resp) =
+            ui.allocate_exact_size(vec2(ui.available_width(), short * 0.038), Sense::click());
         let p = ui.painter().clone();
         if on {
             p.rect_filled(rect, 7.0, with_alpha(pal.accent, 0.14));
@@ -500,24 +642,21 @@ fn page_clock(
 
 fn page_pomodoro(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) {
     section(ui, "时长", pal, short);
-    let p = &mut cfg.pomodoro;
-    ui.add(egui::Slider::new(&mut p.focus_min, 1..=120).text("专注"));
-    ui.add(egui::Slider::new(&mut p.short_break_min, 1..=30).text("短休息"));
-    ui.add(egui::Slider::new(&mut p.long_break_min, 1..=60).text("长休息"));
-    ui.add(egui::Slider::new(&mut p.long_every, 1..=10).text("长休息间隔"));
-    note(ui, "单位：分钟；间隔 = 几个专注后给一次长休息", pal, short);
+    {
+        let p = &mut cfg.pomodoro;
+        slider_row(ui, "专注（分钟）", &mut p.focus_min, 1..=120u32, pal, short);
+        slider_row(ui, "短休息（分钟）", &mut p.short_break_min, 1..=30u32, pal, short);
+        slider_row(ui, "长休息（分钟）", &mut p.long_break_min, 1..=60u32, pal, short);
+        slider_row(ui, "几个专注后长休息", &mut p.long_every, 1..=10u32, pal, short);
+    }
 
     section(ui, "提示音", pal, short);
     let shown = if cfg.sound.is_empty() {
         "内置：三声清铃".to_owned()
     } else {
-        cfg.sound.clone()
+        elide(&cfg.sound, 40)
     };
-    ui.label(
-        egui::RichText::new(shown)
-            .size(short * 0.016)
-            .color(pal.secondary),
-    );
+    note(ui, &shown, pal, short);
     ui.horizontal(|ui| {
         if ui.button("浏览 wav").clicked() {
             if let Some(path) = rfd::FileDialog::new()
@@ -536,8 +675,8 @@ fn page_pomodoro(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) 
     });
 
     section(ui, "提醒", pal, short);
-    ui.add(egui::Slider::new(&mut cfg.flash_secs, 0.0..=15.0).text("闪烁"));
-    note(ui, "单位：秒；闪完停在纯黑遮罩上等你点", pal, short);
+    slider_row(ui, "遮罩闪烁（秒）", &mut cfg.flash_secs, 0.0..=15.0f32, pal, short);
+    note(ui, "闪完停在纯黑遮罩上等你点", pal, short);
     note(ui, "音量跟随系统，程序内不单独调", pal, short);
 }
 
@@ -586,8 +725,8 @@ fn page_theme(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) {
     }
 
     section(ui, "形态", pal, short);
-    ui.add(egui::Slider::new(&mut cfg.corner_radius, 0.0..=40.0).text("圆角"));
-    ui.add(egui::Slider::new(&mut cfg.shadow, 0.0..=1.0).text("阴影"));
+    slider_row(ui, "圆角（基准像素）", &mut cfg.corner_radius, 0.0..=40.0f32, pal, short);
+    slider_row(ui, "阴影强度", &mut cfg.shadow, 0.0..=1.0f32, pal, short);
     toggle_row(ui, "阴影随时间移动", &mut cfg.shadow_follow_time, pal, short);
     note(ui, "阴影跟着太阳位置改变方向和长短", pal, short);
 
@@ -605,7 +744,13 @@ fn page_theme(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) {
         .iter()
         .find(|(p, _)| *p == cfg.font_path)
         .map(|(_, n)| (*n).to_owned())
-        .unwrap_or_else(|| "自定义文件".to_owned());
+        .unwrap_or_else(|| {
+            if cfg.font_path.is_empty() {
+                "默认（系统组合）".to_owned()
+            } else {
+                elide(&cfg.font_path, 30)
+            }
+        });
     egui::ComboBox::from_id_salt("font")
         .selected_text(current)
         .width(ui.available_width() * 0.7)
@@ -662,7 +807,7 @@ fn hotkey_block(
                 egui::RichText::new(Combo::parse(value).text())
                     .size(short * 0.017)
                     .monospace()
-                    .color(pal.secondary),
+                    .color(pal.primary),
             );
             if ui.button("改键").clicked() {
                 *capturing = Some(idx);
@@ -726,7 +871,7 @@ fn page_system(ui: &mut egui::Ui, cfg: &mut Config, pal: Palette, short: f32) {
 
     section(ui, "文件", pal, short);
     let path = crate::config::exe_dir().join("CClock.toml");
-    note(ui, &path.display().to_string(), pal, short);
+    note(ui, &elide(&path.display().to_string(), 44), pal, short);
     if ui.button("打开所在文件夹").clicked() {
         if let Some(dir) = path.parent() {
             let _ = std::process::Command::new("explorer").arg(dir).spawn();
