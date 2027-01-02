@@ -27,7 +27,7 @@ struct App {
     open_settings: bool,
     settings_page: usize,
     capturing: Option<usize>,
-    tray: Option<tray::Tray>,
+    tray: tray::Tray,
     hk_rx: Option<mpsc::Receiver<hotkey::Event>>,
     combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
     monitor: (i32, i32, i32, i32),
@@ -40,7 +40,7 @@ impl App {
     fn new(
         cfg: config::Config,
         cfg_path: PathBuf,
-        tray: Option<tray::Tray>,
+        tray: tray::Tray,
         hk_rx: mpsc::Receiver<hotkey::Event>,
         combos: Arc<Mutex<(hotkey::Combo, hotkey::Combo)>>,
         monitor: (i32, i32, i32, i32),
@@ -202,10 +202,7 @@ impl eframe::App for App {
         }
 
         // 托盘菜单
-        let mut acts: Vec<tray::Action> = Vec::new();
-        if let Some(t) = &self.tray {
-            acts = t.poll();
-        }
+        let acts = self.tray.poll();
         for a in acts {
             self.handle_tray(a, ctx);
         }
@@ -353,8 +350,8 @@ impl eframe::App for App {
 
         // 托盘悬停提示：每秒刷新一次
         self.ticks = self.ticks.wrapping_add(1);
-        if self.ticks % 60 == 0 {
-            if let Some(t) = &self.tray {
+        if self.ticks % 5 == 0 {
+            {
                 let tip = match self.pomo.state {
                     State::Running => format!(
                         "CClock {}\n{} 中 {}",
@@ -364,7 +361,7 @@ impl eframe::App for App {
                     ),
                     _ => format!("CClock {}", now.format("%H:%M")),
                 };
-                t.set_tooltip(&tip.replace('\n', " · "));
+                self.tray.set_tooltip(&tip.replace('\n', " · "));
             }
         }
 
@@ -528,8 +525,8 @@ fn main() -> eframe::Result<()> {
                 hotkey::Combo::parse(&cfg.hotkey_hide),
             )));
             let hk_rx = hotkey::spawn(cc.egui_ctx.clone(), combos.clone());
-            let tray = tray::Tray::new();
-            log(&format!("--- tray: {}", tray.is_some()));
+            let tray = tray::spawn(cc.egui_ctx.clone());
+            log("--- tray thread spawned");
 
             Ok(Box::new(App::new(
                 cfg.clone(),

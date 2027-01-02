@@ -165,7 +165,7 @@ pub fn alert(
     layer.rect_filled(
         screen,
         egui::CornerRadius::ZERO,
-        Color32::from_black_alpha((alpha.clamp(0.0, 0.9) * 255.0) as u8),
+        Color32::from_black_alpha((alpha.clamp(0.0, 1.0) * 255.0) as u8),
     );
 
     let font_title = FontId::new(short * 0.085, FontFamily::Proportional);
