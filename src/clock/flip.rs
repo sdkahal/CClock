@@ -20,6 +20,8 @@ pub struct FlipState {
     t: [f32; 6],
     gstart: [Option<f64>; 3],
     gt: [f32; 3],
+    /// 每组开始翻牌那一刻的整组快照，供“两位一起翻”时显示旧数字
+    gprev: [(u8, u8); 3],
 }
 
 fn advance(start: &mut Option<f64>, now_t: f64) -> f32 {
@@ -44,6 +46,7 @@ impl FlipState {
             t: [1.0; 6],
             gstart: [None; 3],
             gt: [1.0; 3],
+            gprev: [(0, 0); 3],
         }
     }
 
@@ -56,6 +59,7 @@ impl FlipState {
             (s / 10) as u8,
             (s % 10) as u8,
         ];
+        let before = self.digits;
         let mut group_changed = [false; 3];
         for i in 0..6 {
             if self.digits[i] != want[i] {
@@ -68,6 +72,7 @@ impl FlipState {
         }
         for g in 0..3 {
             if group_changed[g] {
+                self.gprev[g] = (before[g * 2], before[g * 2 + 1]);
                 self.gstart[g] = Some(now_t);
             }
             self.gt[g] = advance(&mut self.gstart[g], now_t);
@@ -134,7 +139,18 @@ pub fn draw(c: &Ctx) {
                 c.flip.t[g * 2 + 1],
             ),
         ];
-        draw_card(c, card, cells, digits, c.flip.gt[g], group, radius, font_size, &pal);
+        draw_card(
+            c,
+            card,
+            cells,
+            digits,
+            c.flip.gprev[g],
+            c.flip.gt[g],
+            group,
+            radius,
+            font_size,
+            &pal,
+        );
 
         x += card_w;
         if g < 2 {
@@ -167,6 +183,7 @@ fn draw_card(
     card: Rect,
     cells: [Rect; 2],
     digits: [(u8, u8, f32); 2],
+    gprev: (u8, u8),
     gt: f32,
     group: bool,
     radius: f32,
@@ -186,12 +203,11 @@ fn draw_card(
     let font = FontId::new(font_size, FontFamily::Proportional);
 
     if group {
-        let build = |which: usize| -> Vec<(Arc<egui::Galley>, Pos2)> {
-            cells
+        let build = |pair: (u8, u8)| -> Vec<(Arc<egui::Galley>, Pos2)> {
+            [pair.0, pair.1]
                 .iter()
-                .zip(digits.iter())
-                .map(|(cell, d)| {
-                    let v = if which == 0 { d.0 } else { d.1 };
+                .zip(cells.iter())
+                .map(|(v, cell)| {
                     let g = p.layout_no_wrap(v.to_string(), font.clone(), pal.primary);
                     let pos = pos2(
                         cell.center().x - g.size().x * 0.5,
@@ -201,8 +217,10 @@ fn draw_card(
                 })
                 .collect()
         };
-        let cur = build(0);
-        let prev = build(1);
+        // 旧数字用“翻牌开始那一刻”的整组快照：
+        // 否则没变的那一位会拿自己更早一次变化时留下的旧值。
+        let cur = build((digits[0].0, digits[1].0));
+        let prev = build(gprev);
         let top_clip = Rect::from_min_max(card.min, pos2(card.right(), top_pivot));
         let bot_clip = Rect::from_min_max(pos2(card.left(), bot_pivot), card.max);
 

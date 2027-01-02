@@ -39,8 +39,12 @@ pub fn weekday_cn(w: Weekday) -> &'static str {
 }
 
 /// 日期块的总高：日期行（含星期胶囊）+ 间隔 + 问候行
+/// 日期区的整体缩放：比主字号小一点，不抢钟面的镜头。
+const DATE_SCALE: f32 = 0.88;
+
 pub fn date_block_height(date_font: f32) -> f32 {
-    date_font * 1.35 + date_font * 0.30 + date_font * 0.85
+    let f = date_font * DATE_SCALE;
+    f * 1.35 + f * 0.32 + f * 0.85
 }
 
 /// 让颜色向背景靠一点，看起来“淡一些”。深色、浅色主题都不会变得看不清。
@@ -74,9 +78,10 @@ pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
     let p = c.painter;
     let pal = c.pal;
     let dt = &c.now;
+    let date_font = date_font * DATE_SCALE;
 
     let line_h = date_font * 1.35;
-    let week_font = date_font * 0.82;
+    let week_font = date_font * 0.78;
 
     let date_str = format!("{}年{}月{}日", dt.year(), dt.month(), dt.day());
     let week_str = weekday_cn(dt.weekday());
@@ -84,33 +89,37 @@ pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
     let g_date = p.layout_no_wrap(date_str, theme::cjk_font(date_font), pal.secondary);
     let g_week = p.layout_no_wrap(week_str.to_owned(), theme::cjk_font(week_font), pal.primary);
 
-    let pad_x = date_font * 0.45;
+    let pad_x = date_font * 0.42;
     let pill_w = g_week.size().x + pad_x * 2.0;
-    let gap = date_font * 0.40;
+    let gap = date_font * 0.38;
     let date_w = g_date.size().x;
 
     let total = date_w + gap + pill_w;
     let left = cx - total * 0.5;
     let line_cy = top + line_h * 0.5;
 
-    // 日期
     p.galley(
         pos2(left, line_cy - g_date.size().y * 0.5),
         g_date,
         pal.secondary,
     );
 
-    // 星期胶囊：先叠几层淡影，再盖胶囊本体
+    // 星期胶囊：阴影强度跟设置里的「阴影强度」走，和翻页卡片保持一致
     let pill = Rect::from_min_size(pos2(left + date_w + gap, top), vec2(pill_w, line_h));
     let r = line_h * 0.5;
-    for i in (0..4).rev() {
-        let g = (i as f32 + 1.0) * (date_font * 0.035);
-        let a = (30.0 - i as f32 * 7.0).max(6.0) as u8;
-        p.rect_filled(
-            pill.translate(vec2(0.0, g * 0.55)).expand(g),
-            r + g,
-            Color32::from_black_alpha(a),
-        );
+    let strength = c.cfg.shadow.clamp(0.0, 1.0);
+    if strength > 0.004 {
+        let spread = line_h * 0.26 * strength;
+        let steps = 6;
+        for i in (0..steps).rev() {
+            let g = spread * (i as f32 + 1.0) / steps as f32;
+            let alpha = (16.0 * strength).min(38.0) as u8;
+            p.rect_filled(
+                pill.translate(vec2(0.0, g * 0.55)).expand(g),
+                r + g,
+                Color32::from_black_alpha(alpha),
+            );
+        }
     }
     p.rect_filled(pill, r, pal.outline);
     p.text(
@@ -122,8 +131,8 @@ pub fn draw_date_block(c: &Ctx, cx: f32, top: f32, date_font: f32) {
     );
 
     // 问候：更小、更淡
-    let greet_font = date_font * 0.62;
-    let gy = top + line_h + date_font * 0.30 + greet_font * 0.65;
+    let greet_font = date_font * 0.60;
+    let gy = top + line_h + date_font * 0.32 + greet_font * 0.65;
     p.text(
         pos2(cx, gy),
         Align2::CENTER_CENTER,
