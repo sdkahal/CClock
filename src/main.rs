@@ -364,7 +364,7 @@ impl eframe::App for App {
 
         // 重绘调度：闪烁时连帧，其余每秒一次
         let sub_ms = (now.nanosecond() / 1_000_000) as u64;
-        if self.pomo.flashing(self.cfg.flash_secs.max(0.0)) {
+        if self.flip.animating() || self.pomo.flashing(self.cfg.flash_secs.max(0.0)) {
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(Duration::from_millis(1000 - sub_ms + 10));

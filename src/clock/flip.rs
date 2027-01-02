@@ -58,9 +58,9 @@ pub fn draw(c: &Ctx) {
     let short = c.short;
     let scale = theme::scale(short);
 
-    let card_w = short * 0.33;
+    let card_w = short * 0.385;
     let card_h = short * 0.40;
-    let gap = short * 0.06;
+    let gap = short * 0.05;
     let total = card_w * 2.0 + gap;
     let cx = c.rect.center().x;
     let cy = c.rect.center().y - short * 0.045;
@@ -162,7 +162,13 @@ fn draw_card(
 ) {
     let p = c.painter;
     let short = c.short;
-    let t = c.flip.t;
+    // 缓出：开头快、结尾慢，看起来像被重力撑着落下来
+    let raw = c.flip.t;
+    let t = if raw < 1.0 {
+        1.0 - (1.0 - raw) * (1.0 - raw)
+    } else {
+        1.0
+    };
 
     // 阴影 + 卡身
     draw_shadow(p, rect, radius, c.cfg.shadow, short);
