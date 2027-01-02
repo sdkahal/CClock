@@ -71,8 +71,8 @@ pub fn draw(c: &Ctx) {
 
     // 三张卡：时、分、秒。每张卡里放两位数字，这两位之间不留缝。
     let card_h = short * 0.400;
-    let cell_w = short * 0.155;
-    let card_w = cell_w * 2.0;
+    let card_w = short * 0.319;
+    let cell_w = card_w * 0.5;
     let group_gap = short * 0.100;
     let radius = (c.cfg.corner_radius * scale).max(0.0);
     let font_size = card_h * 0.60;
@@ -184,9 +184,29 @@ fn draw_card(
     let top_r = Rect::from_min_max(card.min, pos2(card.right(), hinge - seam));
     let bot_r = Rect::from_min_max(pos2(card.left(), hinge + seam), card.max);
 
+    // 圆角只留在卡片最外侧的四个角；中缝两侧是直角
+    let r = radius.clamp(0.0, 255.0) as u8;
     draw_shadow(p, card, radius, c.cfg.shadow, short);
-    p.rect_filled(top_r, radius, pal.outline);
-    p.rect_filled(bot_r, radius, pal.outline);
+    p.rect_filled(
+        top_r,
+        egui::CornerRadius {
+            nw: r,
+            ne: r,
+            sw: 0,
+            se: 0,
+        },
+        pal.outline,
+    );
+    p.rect_filled(
+        bot_r,
+        egui::CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: r,
+            se: r,
+        },
+        pal.outline,
+    );
 
     for (cell, digit) in cells.iter().zip(digits.iter()) {
         draw_digit(
