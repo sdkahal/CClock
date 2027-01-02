@@ -211,39 +211,50 @@ pub fn settings_panel(
     let x = screen.right() - w * ease;
     let panel = Rect::from_min_max(pos2(x, screen.top()), pos2(x + w, screen.bottom()));
     let pal = theme::resolve(cfg);
+    let font_nav = theme::cjk_font(short * 0.022);
 
-    // 全屏暗底：让时钟退到后面去，注意力集中在面板上。点暗底 = 关闭。
-    egui::Area::new(egui::Id::new("cclock_scrim"))
+    // 暗底和面板放在同一个图层里：先铺暗底、再画面板，
+    // 这样面板永远在暗底之上，不依赖图层排序（之前"点哪都关"就是排序被换导致的）。
+    egui::Area::new(egui::Id::new("cclock_settings"))
         .fixed_pos(screen.min)
-        .order(egui::Order::Middle)
+        .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(
+            ui.set_min_size(screen.size());
+            ui.set_max_size(screen.size());
+
+            // 关闭判定按点击坐标来，不靠某一层接收点击
+            if *open {
+                let click = ctx.input(|i| {
+                    if i.pointer.any_click() {
+                        i.pointer.interact_pos()
+                    } else {
+                        None
+                    }
+                });
+                if let Some(pos) = click {
+                    // 只有“点到的就是我们这层”才关：
+                    // 取色器/下拉框的弹层如果伸到面板外，它在上层，这时不该关面板
+                    let top_is_us = ctx
+                        .layer_id_at(pos)
+                        .map(|l| l.order == egui::Order::Foreground)
+                        .unwrap_or(false);
+                    if top_is_us && !panel.contains(pos) {
+                        *open = false;
+                    }
+                }
+            }
+
+            let p = ui.painter().clone();
+            let head_h = short * 0.105;
+
+            // 全屏暗底
+            p.rect_filled(
                 screen,
                 CornerRadius::ZERO,
                 Color32::from_black_alpha((0.42 * anim * 255.0) as u8),
             );
-            if resp.clicked() {
-                *open = false;
-            }
-        });
 
-    let font_nav = theme::cjk_font(short * 0.022);
-
-    egui::Area::new(egui::Id::new("cclock_settings"))
-        .fixed_pos(panel.min)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_min_size(panel.size());
-            ui.set_max_size(panel.size());
-
-            // 先整块拦一层点击：不这么做的话，点面板里的空白处会穿透到暗底，把面板关掉
-            let _ = ui.interact(panel, ui.id().with("swallow"), Sense::click());
-
-            let head_h = short * 0.105;
-            let p = ui.painter().clone();
-
-            // 面板底：接近不透明的主题底色，左边一道强调色细边
+            // 面板底：完全不透明，时钟不会透上来
             p.rect_filled(
                 panel,
                 CornerRadius {
@@ -252,18 +263,18 @@ pub fn settings_panel(
                     sw: 20,
                     se: 0,
                 },
-                with_alpha(pal.bg, 0.965 * anim),
+                pal.bg,
             );
+            // 左侧一道强调色细边 + 顶部一道极淡高光（纯装饰，不是透明）
             p.rect_filled(
                 Rect::from_min_size(panel.min, vec2(2.0, panel.height())),
                 CornerRadius::ZERO,
-                with_alpha(pal.accent, 0.45 * anim),
+                pal.accent.gamma_multiply(0.75),
             );
-            // 顶部一道极淡高光，替代做不了的背景模糊
             p.rect_filled(
                 Rect::from_min_size(panel.min, vec2(panel.width(), 1.5)),
                 CornerRadius::ZERO,
-                Color32::from_white_alpha((16.0 * anim) as u8),
+                Color32::from_white_alpha(16),
             );
 
             // 头部：小字大字距的英文点缀 + 中文小标题 + 圆形关闭键
@@ -272,14 +283,14 @@ pub fn settings_panel(
                 Align2::LEFT_CENTER,
                 "S E T T I N G S",
                 theme::cjk_font(short * 0.013),
-                with_alpha(pal.secondary, 0.55 * anim),
+                pal.secondary.gamma_multiply(0.55),
             );
             p.text(
                 pos2(panel.left() + short * 0.030, panel.top() + head_h * 0.64),
                 Align2::LEFT_CENTER,
                 "设置",
                 theme::cjk_font(short * 0.024),
-                with_alpha(pal.primary, anim),
+                pal.primary,
             );
 
             let close_rect = Rect::from_center_size(
@@ -288,7 +299,7 @@ pub fn settings_panel(
             );
             let close = ui.interact(close_rect, ui.id().with("close"), Sense::click());
             if close.hovered() {
-                p.circle_filled(close_rect.center(), short * 0.022, with_alpha(pal.primary, 0.10));
+                p.circle_filled(close_rect.center(), short * 0.022, pal.primary.gamma_multiply(0.10));
             }
             let cc = if close.hovered() { pal.primary } else { pal.secondary };
             p.text(
@@ -296,7 +307,7 @@ pub fn settings_panel(
                 Align2::CENTER_CENTER,
                 "×",
                 theme::cjk_font(short * 0.024),
-                with_alpha(cc, anim),
+                cc,
             );
             if close.clicked() {
                 *open = false;
@@ -308,14 +319,13 @@ pub fn settings_panel(
                     vec2(panel.width() - short * 0.044, 1.0),
                 ),
                 CornerRadius::ZERO,
-                with_alpha(pal.outline, anim),
+                pal.outline,
             );
 
-            // 底部让出番茄钟条的高度，内容不会被它压住
-            let bottom_inset = short * 0.075 + short * 0.045;
+            // 内容区直接用满剩余高度（层级已经理顺，不需要再给番茄钟条让位）
             let body = Rect::from_min_max(
                 pos2(panel.left(), panel.top() + head_h),
-                pos2(panel.right(), panel.bottom() - bottom_inset),
+                panel.max,
             );
             let nav_w = (w * 0.25).clamp(84.0, 132.0);
 

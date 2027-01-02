@@ -38,7 +38,7 @@ pub fn show(
 
     egui::Area::new(egui::Id::new("cclock_bar"))
         .fixed_pos(pos2(x, y))
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .show(ctx, |ui| {
             let (whole, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
             let p = ui.painter().clone();
@@ -178,7 +178,7 @@ pub fn alert(
 
     // 遮罩画在 Foreground 层；按钮所在的 Area 用 Tooltip 层（更高），所以不会被盖住
     let layer = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
+        egui::Order::Tooltip,
         egui::Id::new("cclock_alert_mask"),
     ));
     layer.rect_filled(
@@ -221,7 +221,7 @@ pub fn alert(
     // 点遮罩空白处也关掉。这一层比按钮低，所以点按钮不会误触
     egui::Area::new(egui::Id::new("cclock_alert_blank"))
         .fixed_pos(screen.min)
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
             let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             if resp.clicked() {
