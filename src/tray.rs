@@ -45,7 +45,12 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 fn send_action(act: Action) {
-    send_action(act);
+    if let Ok(g) = SHARED.lock() {
+        if let Some(s) = g.as_ref() {
+            let _ = s.tx.send(act);
+            s.egui.request_repaint();
+        }
+    }
 }
 
 fn emit(cmd: usize) {

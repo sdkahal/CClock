@@ -91,7 +91,7 @@ pub fn settings_panel(
                 pos2(head.left() + short * 0.026, head.center().y),
                 Align2::LEFT_CENTER,
                 "设置",
-                font_title,
+                font_title.clone(),
                 pal.primary,
             );
             let close_rect = Rect::from_center_size(
@@ -100,7 +100,7 @@ pub fn settings_panel(
             );
             let close = ui.interact(close_rect, ui.id().with("close"), Sense::click());
             let cc = if close.hovered() { pal.accent } else { pal.secondary };
-            p.text(close_rect.center(), Align2::CENTER_CENTER, "×", font_title, cc);
+            p.text(close_rect.center(), Align2::CENTER_CENTER, "×", font_title.clone(), cc);
             if close.clicked() {
                 *open = false;
             }
@@ -157,7 +157,7 @@ pub fn settings_panel(
                                     pos2(inner.left() + short * 0.020, inner.center().y),
                                     Align2::LEFT_CENTER,
                                     name,
-                                    font_nav,
+                                    font_nav.clone(),
                                     if sel { pal.primary } else { pal.secondary },
                                 );
                                 if resp.clicked() {
